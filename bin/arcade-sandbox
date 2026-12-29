@@ -1,0 +1,31 @@
+#!/bin/bash
+set -euo pipefail
+net=(--unshare-net)
+[ "${1-}" = --net ] && { net=(); shift; }
+[ $# -ge 4 ] && [ "$3" = -- ] || { echo "usage: arcade-sandbox [--net] <game dir> <prefix> -- <command...>" >&2; exit 2; }
+game=$(realpath -- "$1") prefix=$(realpath -m -- "$2"); shift 3
+for d in "$game" "$prefix"; do
+  case "$d" in "$HOME"/Games/?*/?*|"$HOME"/Games/?*) ;; *) echo "refusing $d: must be inside ~/Games" >&2; exit 2;; esac
+done
+hud=$HOME/.local/share/arcade/mangohud
+mkdir -p "$prefix" "$hud"
+umu=$HOME/.local/share/umu run=$XDG_RUNTIME_DIR
+args=(--unshare-user --unshare-pid --unshare-uts "${net[@]}" --die-with-parent --new-session
+  --ro-bind /usr /usr --ro-bind /etc /etc --symlink usr/bin /bin --symlink usr/bin /sbin --symlink usr/lib /lib --symlink usr/lib /lib64
+  --proc /proc --dev /dev --dev-bind-try /dev/dri /dev/dri --dev-bind-try /dev/input /dev/input
+  --ro-bind /sys /sys --ro-bind-try /run/udev /run/udev
+  --tmpfs /tmp --tmpfs /var --dir /var/tmp --tmpfs "$HOME" --perms 0700 --dir "$run"
+  --overlay-src "$umu" --tmp-overlay "$umu"
+  --bind "$game" "$game" --bind "$prefix" "$prefix" --bind "$hud" "$hud" --chdir "$game"
+  --ro-bind-try "$run/pulse/native" "$run/pulse/native"
+  --clearenv)
+for d in /dev/hidraw*; do [ -r "$d" ] && args+=(--dev-bind "$d" "$d"); done
+[ -n "${net[*]}" ] || args+=(--ro-bind-try /run/systemd/resolve /run/systemd/resolve)
+if [ -n "${GAMESCOPE_WAYLAND_DISPLAY-}" ]; then
+  x=/tmp/.X11-unix/X${DISPLAY#:}
+  args+=(--ro-bind "$x" "$x" --setenv DISPLAY "$DISPLAY")
+fi
+for v in HOME USER LANG LC_ALL PATH XDG_RUNTIME_DIR PROTONPATH GAMEID STORE WINEDLLOVERRIDES WINEDEBUG "${!PROTON_@}" "${!DXVK_@}" "${!MANGOHUD@}"; do
+  [ -n "${!v-}" ] && args+=(--setenv "$v" "${!v}")
+done
+exec bwrap "${args[@]}" --setenv WINEPREFIX "$prefix" --setenv UMU_RUNTIME_UPDATE 0 -- "$@"

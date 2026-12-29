@@ -1,0 +1,31 @@
+#!/bin/bash
+set -euo pipefail
+root=$(dirname "$(dirname "$(realpath "$0")")")
+export PATH="$root/setup:$PATH"
+say() { notify-send -a Arcade "$@" || true; }
+if [ "${1-}" = --feel ]; then
+  id=$2; flag=$HOME/.local/share/arcade/firstplay/$id
+  [ -e "$flag" ] || exit 0
+  while [ -e "$XDG_RUNTIME_DIR/arcade.json" ]; do sleep 2; done
+  a=$(notify-send -a Arcade -u critical -A yes="Feels right" -A no="Something is off" "How was $id?" "Mouse, controls, sound, speed.") || exit 0
+  [ -n "$a" ] || exit 0
+  rm -f "$flag"
+  [ "$a" = no ] || exit 0
+  words=$(zenity --entry --title Arcade --text "What felt wrong with $id?") || exit 0
+  exec "$0" "Fix the already set up game with id $id. The user says: $words"
+fi
+[ $# -ge 1 ] || { echo 'usage: arcade-setup "<archive path or request>"' >&2; exit 2; }
+exec 9>"$XDG_RUNTIME_DIR/arcade-setup.lock"
+flock -n 9 || { say "Setup already running" "Try again when it finishes."; exit 1; }
+req=$*
+[ -f "$req" ] && req="Set up the game in this archive: $(realpath "$req")"
+export ARCADE_RUN=$HOME/.local/share/arcade/runs/$(date +%Y%m%d-%H%M%S)
+mkdir -p "$ARCADE_RUN"
+say "Setting up your game" "This can take a while. I'll tell you when it's done."
+cd "$ARCADE_RUN"
+if nice timeout 45m claude -p "$req" --restricted --strict-mcp-config --model sonnet --tools "Bash,Read" \
+  --allowedTools "Bash(arcade-step *)" "Read(/$HOME/Games/**)" "Read(/$ARCADE_RUN/**)" \
+  --add-dir "$HOME/Games" --permission-prompts none \
+  --append-system-prompt "$(cat "$root/setup/RECIPE.md" "$root/setup/LESSONS.md")" > "$ARCADE_RUN/report.txt" 2> "$ARCADE_RUN/error.txt" 9>&-
+then say "Game setup finished" "$(tail -c 300 "$ARCADE_RUN/report.txt")"
+else say -u critical "Game setup stopped" "Log: $ARCADE_RUN"; exit 1; fi

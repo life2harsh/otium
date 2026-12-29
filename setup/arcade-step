@@ -1,0 +1,164 @@
+#!/usr/bin/env python3
+import json, os, re, shlex, shutil, signal, subprocess, sys, tempfile, time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "bin"))
+from arcade_fps import frames, hud
+
+HOME = Path.home()
+GAMES, DATA, ROOT = HOME / "Games", HOME / ".local/share/arcade", Path(__file__).resolve().parent.parent
+PROTON = "/usr/share/steam/compatibilitytools.d/proton-cachyos-slr"
+ENV = re.compile(r"(PROTON_\w+|DXVK_\w+|WINEDLLOVERRIDES|GAMEID)=[^\n]*")
+TRIES = 6
+
+
+def own(gid):
+    if not re.fullmatch(r"[a-z0-9][a-z0-9-]{1,50}", gid):
+        sys.exit("id must be lowercase letters, digits and dashes")
+    d = GAMES / gid
+    if d.exists() and not (DATA / f"owned/{gid}").exists():
+        sys.exit(f"{d} was not made by arcade, leaving it alone")
+    return d
+
+
+def inside(d, rel):
+    p = (d / rel).resolve()
+    if not p.is_relative_to(d.resolve()):
+        sys.exit("path leaves the game folder")
+    return p
+
+
+def niri(*a):
+    return subprocess.run(["niri", "msg", *a], capture_output=True, text=True).stdout
+
+
+def windows():
+    return json.loads(niri("-j", "windows") or "[]")
+
+
+def listing(archive):
+    subprocess.run(f"nice bsdtar -tvf {shlex.quote(archive)} | awk 'NR<=4000' | sort -k5 -rn | head -150", shell=True)
+
+
+def extract(archive, gid):
+    d = own(gid)
+    if d.exists() and any(d.iterdir()):
+        sys.exit("already extracted")
+    size = int(subprocess.run(f"nice bsdtar -tvf {shlex.quote(archive)} | awk '{{s+=$5}}END{{printf \"%d\",s}}'",
+                              shell=True, capture_output=True, text=True).stdout or 0)
+    if size * 1.1 > shutil.disk_usage(HOME).free:
+        sys.exit("not enough disk space")
+    (DATA / "owned").mkdir(parents=True, exist_ok=True)
+    (DATA / f"owned/{gid}").touch()
+    d.mkdir(exist_ok=True)
+    if subprocess.run(["nice", "bsdtar", "-xf", archive, "-C", d]).returncode:
+        sys.exit("extraction failed")
+    print("extracted to", d, *sorted(p.name for p in d.iterdir())[:40], sep="\n")
+
+
+def config(gid, exe, *env):
+    d = own(gid)
+    p = inside(d, exe)
+    bad = [e for e in env if not ENV.fullmatch(e)]
+    if not p.is_file() or bad:
+        sys.exit(f"missing exe or setting not allowed: {bad}")
+    p.chmod(p.stat().st_mode | 0o100)
+    run = ["umu-run", f"./{p.name}"] if p.suffix.lower() == ".exe" else [f"./{p.name}"]
+    out = next(iter(json.loads(niri("-j", "outputs") or "{}").values()), {}).get("logical") or dict(width=1920, height=1080)
+    w, h = str(out["width"]), str(out["height"])
+    box = ["gamescope", "-f", "-W", w, "-H", h, "-w", w, "-h", h, "--force-grab-cursor", "--", str(ROOT / "bin/arcade-sandbox"),
+           str(d), str(GAMES / "umu" / gid), "--", "env", "-C", str(p.parent), *run]
+    exports = [f"PROTONPATH={PROTON}", "GAMEID=umu-default", "STORE=none", *env]
+    f = DATA / f"launchers/{gid}"
+    f.parent.mkdir(exist_ok=True)
+    f.write_text("#!/bin/sh\nexport " + " ".join(map(shlex.quote, exports)) + "\n" + shlex.join(box) + "\n"
+                 f'[ -n "$ARCADE_TRY" ] || systemd-run --user --collect -q {shlex.quote(str(ROOT / "bin/arcade-setup"))} --feel {gid}\n')
+    f.chmod(0o755)
+    print(f.read_text())
+
+
+def attempt(gid):
+    own(gid)
+    if Path(os.environ["XDG_RUNTIME_DIR"], "arcade.json").exists() or any(re.match(r"gamescope|steam_app_|.*\.exe$", w["app_id"] or "") for w in windows()):
+        sys.exit("BUSY: the user is gaming. Stop here and say so.")
+    n = DATA / f"owned/{gid}"
+    used = int(n.read_text() or 0) + 1
+    if used > TRIES:
+        sys.exit(f"LIMIT: {TRIES} attempts used. Run finish with status failed.")
+    n.write_text(str(used))
+    runs, logs = Path(os.environ["ARCADE_RUN"]), DATA / "mangohud"
+    logs.mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=logs) as folder, open(runs / f"{gid}-{used}.log", "w+") as log:
+        env = os.environ | dict(ARCADE_TRY="1") | hud(folder)
+        p = subprocess.Popen([DATA / f"launchers/{gid}"], env=env, stdout=log, stderr=log, start_new_session=True)
+        shot, win, end = None, None, time.time() + 80
+        while time.time() < end and p.poll() is None:
+            time.sleep(2)
+            mine = [w for w in windows() if w["pid"] and os.path.exists(f"/proc/{w['pid']}") and os.getsid(w["pid"]) == p.pid]
+            if mine and not win:
+                win, end = mine[0]["id"], time.time() + 25
+                niri("action", "focus-window", "--id", str(win))
+        alive = p.poll() is None
+        if win and alive:
+            shot = runs / f"{gid}-{used}.png"
+            niri("action", "screenshot-window", "--id", str(win), "--path", str(shot))
+            time.sleep(2)
+        rate = frames(folder, 30)[0]
+        try:
+            os.killpg(p.pid, signal.SIGTERM)
+            p.wait(8)
+        except (ProcessLookupError, subprocess.TimeoutExpired):
+            p.poll() is None and os.killpg(p.pid, signal.SIGKILL)
+        log.seek(0)
+        tail = [x for x in log.read().splitlines() if not re.search(r"scriptmgr|xkb|ProtonFixes", x)][-25:]
+    print(json.dumps(dict(attempt=used, of=TRIES, window=bool(win), stayed_running=alive, screenshot=str(shot), fps=rate)), *tail, sep="\n")
+
+
+def finish(gid, status, name, note, rate=None):
+    own(gid)
+    if status not in ("ready", "failed"):
+        sys.exit("status is ready or failed")
+    f = DATA / f"games.d/{gid}.json"
+    old = json.loads(f.read_text()) if f.exists() else {}
+    game = dict(id=gid, name=name, source="local", appid=None, launch=[str(DATA / f"launchers/{gid}")], cover=old.get("cover"),
+                installed=status == "ready", status=status, fps=float(rate) if rate else old.get("fps"), last_played=old.get("last_played"), note=note)
+    tmp = f.with_name(f".{gid}.tmp")
+    tmp.write_text(json.dumps(game, indent=1, ensure_ascii=False))
+    tmp.replace(f)
+    (DATA / f"owned/{gid}").write_text("0")
+    if status == "ready":
+        (DATA / "firstplay").mkdir(exist_ok=True)
+        (DATA / f"firstplay/{gid}").touch()
+        (ROOT / "bin/arcade-sync").exists() and subprocess.run([ROOT / "bin/arcade-sync"], timeout=100)
+
+
+def write(gid, rel, text):
+    p = inside(own(gid), rel)
+    if p.is_file() and not (b := p.with_name(p.name + ".arcade-bak")).exists():
+        shutil.copy2(p, b)
+    p.write_text(text)
+
+
+def ask(question):
+    out = subprocess.run(["notify-send", "-a", "Arcade", "-u", "critical", "-A", "yes=Yes", "-A", "no=No", "Game setup needs you",
+                          question], capture_output=True, text=True, timeout=1800).stdout
+    print(out.strip() or "no answer, treat as no")
+
+
+def lesson(text):
+    with open(ROOT / "setup/LESSONS.md", "a") as f:
+        f.write(f"- {time.strftime('%Y-%m-%d')}: {' '.join(text.split())[:300]}\n")
+
+
+def downloads():
+    for d in (HOME / "Downloads",):
+        for p in sorted(d.iterdir(), key=lambda p: -p.stat().st_mtime)[:60]:
+            if re.search(r"\.(zip|rar|7z|iso|tar|tgz|tar\.\w+)$", p.name, re.I):
+                print(time.strftime("%F", time.localtime(p.stat().st_mtime)), p.stat().st_size, p)
+
+
+verbs = {"downloads": downloads, "list": listing, "extract": extract, "config": config, "try": attempt, "finish": finish,
+         "write": write, "ask": ask, "lesson": lesson}
+if len(sys.argv) < 2 or sys.argv[1] not in verbs:
+    sys.exit("verbs: " + " ".join(verbs))
+verbs[sys.argv[1]](*sys.argv[2:])
