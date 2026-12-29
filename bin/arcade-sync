@@ -1,0 +1,102 @@
+#!/usr/bin/env python3
+import json, os, re, urllib.parse, urllib.request
+from pathlib import Path
+
+H = Path.home()
+STEAM = H / ".local/share/Steam"
+DATA = H / ".local/share/arcade"
+GAMES, COVERS, CONF = DATA / "games.d", DATA / "covers", H / ".config/arcade"
+TOOLS = re.compile(r"^(Proton|Steam Linux Runtime|Steamworks Common)", re.I)
+FIELDS = dict(id=None, name="", source="steam", appid=None, launch=[], cover=None, installed=True,
+              status="ready", fps=None, last_played=None, note="")
+
+
+def read(path, default):
+    try:
+        return json.loads(path.read_text())
+    except (OSError, ValueError):
+        return default
+
+
+def write(path, data):
+    if read(path, None) == data:
+        return
+    tmp = path.with_name(f".{path.name}.{os.getpid()}")
+    tmp.write_text(json.dumps(data, indent=1, ensure_ascii=False))
+    tmp.replace(path)
+
+
+def fetch(url, headers={}):
+    try:
+        req = urllib.request.Request(url, headers={"User-Agent": "arcade", **headers})
+        with urllib.request.urlopen(req, timeout=8) as r:
+            return r.read()
+    except (OSError, ValueError):
+        return None
+
+
+def steam_games():
+    libs = re.findall(r'"path"\s+"([^"]+)"', (STEAM / "steamapps/libraryfolders.vdf").read_text())
+    for acf in (f for lib in libs for f in Path(lib).glob("steamapps/appmanifest_*.acf")):
+        kv = dict(re.findall(r'^\t"(\w+)"\t+"(.*)"$', acf.read_text(), re.M))
+        if not TOOLS.match(kv.get("name", "Proton")):
+            yield (int(kv["appid"]), kv["name"].replace("™", "").strip(),
+                   bool(int(kv.get("StateFlags", 0)) & 4), int(kv.get("LastPlayed", 0)) or None)
+
+
+def local_cover(appid):
+    root = STEAM / f"appcache/librarycache/{appid}"
+    for name in ("library_600x900.jpg", "library_capsule.jpg"):
+        for hit in root.rglob(name):
+            return str(hit)
+
+
+def griddb(name):
+    env = CONF / "env"
+    key = re.search(r"STEAMGRIDDB_KEY=[\"']?([\w-]+)", env.read_text()) if env.exists() else None
+    if not key:
+        return None
+    api, auth = "https://www.steamgriddb.com/api/v2", {"Authorization": f"Bearer {key[1]}"}
+    found = json.loads(fetch(f"{api}/search/autocomplete/{urllib.parse.quote(name, safe='')}", auth) or "{}").get("data")
+    grids = found and json.loads(fetch(f"{api}/grids/game/{found[0]['id']}?dimensions=600x900", auth) or "{}").get("data")
+    return fetch(grids[0]["url"]) if grids else None
+
+
+def cover(game, name, fixed):
+    game = game | dict(appid=None) if fixed and game["source"] == "local" else game
+    slug = re.sub(r"\W+", "-", name.lower()).strip("-")
+    saved = COVERS / f"{game['id']}-{slug}.jpg"
+    hit = game["appid"] and local_cover(game["appid"])
+    if hit or saved.exists():
+        return hit or str(saved)
+    cdn = f"https://shared.steamstatic.com/store_item_assets/steam/apps/{game['appid']}/library_600x900.jpg"
+    data = (game["appid"] and fetch(cdn)) or griddb(name)
+    if data:
+        saved.write_bytes(data)
+        return str(saved)
+
+
+for d in (GAMES, COVERS, CONF):
+    d.mkdir(parents=True, exist_ok=True)
+names = read(CONF / "names.json", {})
+seen = set()
+for appid, name, ready, played in steam_games():
+    path = GAMES / f"steam-{appid}.json"
+    old = read(path, {})
+    seen.add(path.name)
+    write(path, FIELDS | old | dict(
+        id=path.stem, name=names.get(path.stem, name), appid=appid, installed=ready,
+        launch=["steam", "-silent", f"steam://rungameid/{appid}"],
+        last_played=max(played or 0, old.get("last_played") or 0) or None))
+for path in GAMES.glob("*.json"):
+    game = read(path, None)
+    if not game:
+        continue
+    if game["source"] == "steam" and path.name not in seen:
+        write(path, game | dict(installed=False))
+        continue
+    fixed = game["id"] in names
+    if fixed or not (game.get("cover") and os.path.exists(game["cover"])):
+        found = cover(game, names.get(game["id"], game["name"]), fixed)
+        if found:
+            write(path, (read(path, None) or game) | dict(cover=found))
