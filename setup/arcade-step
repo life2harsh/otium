@@ -151,7 +151,7 @@ def lesson(text):
 
 
 def downloads():
-    for d in (HOME / "Downloads",):
+    for d in (HOME / "Downloads", *(HOME / "Downloads").glob("*/")):
         for p in sorted(d.iterdir(), key=lambda p: -p.stat().st_mtime)[:60]:
             if re.search(r"\.(zip|rar|7z|iso|tar|tgz|tar\.\w+)$", p.name, re.I):
                 print(time.strftime("%F", time.localtime(p.stat().st_mtime)), p.stat().st_size, p)
