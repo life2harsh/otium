@@ -1,0 +1,404 @@
+#!/usr/bin/env python3
+import json, os, re, selectors, signal, socket, subprocess, sys, time
+from pathlib import Path
+
+ROOT, HOME = Path(__file__).resolve().parent.parent, Path.home()
+UI = ROOT / "screen"
+RUN = Path(os.environ.get("ARCADE_RUN_DIR", os.environ["XDG_RUNTIME_DIR"]))
+STATE, RULES, SOCK, LOG = RUN / "arcade.json", RUN / "arcade.kdl", RUN / "arcade.sock", RUN / "arcade.log"
+GAME_STATE = RUN / "arcade-game.json"
+GAMES, LOCK = HOME / ".local/share/arcade/games.d", Path(os.environ["XDG_RUNTIME_DIR"]) / "nothing-lock.lock"
+KEYS = HOME / ".config/niri/cfg/keybinds.kdl"
+KEEP = re.compile(r"XF86|Escape|Delete|Space\b|Print|Shift\+[S2P]$|Mod\+ALT\+L|Mod\+Q", re.I)
+GAME = re.compile(r"steam_app_\d+|gamescope|.*\.exe", re.I)
+CHATTER = re.compile(r"notificationtoasts|^(Special Offers|Friends List|Steam)$", re.I)
+MODE = """debug {
+    honor-xdg-activation-with-invalid-serial false
+}
+animations {
+    workspace-switch { off; }
+}
+gestures {
+    hot-corners { off; }
+}
+window-rule {
+    open-on-workspace "arcade-back"
+    open-focused false
+}
+window-rule {
+    match app-id=r#"^(steam_app_\\d+|gamescope|.*\\.exe)$"#
+    open-on-workspace "arcade"
+    open-focused true
+    open-fullscreen true
+    geometry-corner-radius 0
+}
+"""
+
+
+def ask(request):
+    with socket.socket(socket.AF_UNIX) as s:
+        s.settimeout(3)
+        s.connect(os.environ["NIRI_SOCKET"])
+        s.sendall(json.dumps(request).encode() + b"\n")
+        reply = json.loads(s.makefile().readline())
+    return reply.get("Ok")
+
+
+def act(action, /, **args):
+    return ask({"Action": {action: args}})
+
+
+def spaces():
+    return ask("Workspaces")["Workspaces"]
+
+
+def windows():
+    return ask("Windows")["Windows"]
+
+
+def named(name):
+    return next((w for w in spaces() if w["name"] == name), None)
+
+
+def focus(ws):
+    if ws and not ws["is_focused"]:
+        act("FocusWorkspace", reference={"Id": ws["id"]})
+
+
+def run(*cmd):
+    try:
+        return subprocess.run(cmd, capture_output=True, text=True, timeout=4).stdout.strip()
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+
+
+def island(verb):
+    run("qs", "-p", str(HOME / ".config/quickshell/nothing-ring"), "ipc", "call", "island", verb)
+
+
+def dropterm():
+    return any(l["namespace"] == "kitty-quick-access" and l["layer"] == "Overlay" for l in ask("Layers")["Layers"])
+
+
+def locked():
+    try:
+        tag = f":{LOCK.stat().st_ino} "
+    except OSError:
+        return False
+    return any("FLOCK" in line and tag in line for line in open("/proc/locks"))
+
+
+def started_by_us(pid):
+    while pid > 1:
+        try:
+            if "arcade-game-" in Path(f"/proc/{pid}/cgroup").read_text() or Path(f"/proc/{pid}/comm").read_text() == "steam\n":
+                return True
+            pid = int(Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[1])
+        except OSError:
+            return False
+    return False
+
+
+def note(*words):
+    with LOG.open("a") as f:
+        print(time.strftime("%T"), *words, file=f)
+
+
+def leave():
+    state = json.loads(STATE.read_text())
+    RULES.unlink(missing_ok=True)
+    room, back = named("arcade"), named("arcade-back")
+    for w in windows():
+        if back and w["id"] in state["borrowed"]:
+            act("MoveWindowToWorkspace", window_id=w["id"], reference={"Id": back["id"]}, focus=False)
+    if not room or room["is_focused"]:
+        focus(back)
+    act("LoadConfigFile")
+    if back and not state["named"]:
+        act("UnsetWorkspaceName", reference={"Id": back["id"]})
+    if room and not any(w["workspace_id"] == room["id"] for w in windows()):
+        act("UnsetWorkspaceName", reference={"Id": room["id"]})
+    island("restore")
+    if state["dnd"] == "off":
+        run("noctalia", "msg", "notification-dnd-set", "off")
+    if state["dropterm"] and not dropterm():
+        run(str(HOME / ".local/bin/dropterm"))
+    STATE.unlink()
+
+
+class Mode:
+    def __init__(self):
+        self.on = self.pending = self.leaving = False
+        self.front = True
+        self.game = self.shown = self.stream = None
+        self.steam = False
+        self.wins, self.old, self.kept, self.borrowed, self.settle = {}, set(), set(), [], 0
+        self.sel, self.screens = selectors.DefaultSelector(), []
+        SOCK.unlink(missing_ok=True)
+        self.server = socket.socket(socket.AF_UNIX)
+        self.server.bind(str(SOCK))
+        self.server.listen()
+        self.sel.register(self.server, selectors.EVENT_READ, self.accept)
+        self.qs, self.status = None, {}
+        self.report("idle")
+
+    def accept(self, server):
+        conn = server.accept()[0]
+        self.sel.register(conn, selectors.EVENT_READ, self.hear)
+
+    def hear(self, conn):
+        data = conn.recv(4096).decode(errors="replace")
+        for word in data.split("\n"):
+            verb, _, arg = word.strip().partition(" ")
+            if verb == "screen":
+                self.screens.append(conn)
+                self.shown = None
+            elif verb == "toggle":
+                self.toggle()
+            elif verb == "play" and self.on:
+                self.play(arg)
+            elif verb == "steam" and self.on:
+                self.borrow_steam()
+        if not data:
+            self.sel.unregister(conn)
+            conn.close()
+            if conn in self.screens:
+                self.screens.remove(conn)
+
+    def report(self, state, reason=""):
+        game = self.game or self.status
+        self.status = dict(state=state, id=game.get("id", ""), name=game.get("name", ""), reason=reason, queued=self.pending)
+        tmp = GAME_STATE.with_suffix(".tmp")
+        tmp.write_text(json.dumps(self.status, ensure_ascii=False) + "\n")
+        tmp.replace(GAME_STATE)
+        if self.game and state in ("exited", "failed"):
+            note(state, game["id"], reason)
+            self.game = None
+        if self.shown:
+            self.show(self.shown["up"], self.shown["front"])
+
+    def show(self, up, front=True):
+        self.front = front
+        state = dict(up=up and not self.leaving, front=front, waiting=self.pending, starting=self.game["name"] if self.game else "", output=self.output if up else "", game=self.status)
+        if state != self.shown:
+            self.shown = state
+            for s in self.screens:
+                s.sendall(json.dumps(state).encode() + b"\n")
+
+    def toggle(self):
+        if self.on and locked():
+            self.leaving = not self.leaving
+            self.show(True, self.front)
+        elif self.on:
+            self.exit()
+        elif locked():
+            self.pending = not self.pending
+            self.output = ask("FocusedOutput")["FocusedOutput"]["name"]
+            island("hide" if self.pending else "restore")
+            self.show(self.pending)
+            self.report(self.status["state"], self.status["reason"])
+        else:
+            self.enter()
+
+    def enter(self):
+        ws = spaces()
+        here = next(w for w in ws if w["is_focused"])
+        room = next((w for w in ws if w["name"] == "arcade"), None)
+        self.output, self.on, self.borrowed, self.old = here["output"], True, [], set()
+        wins = windows()
+        self.old = {w["id"] for w in wins if not room or w["workspace_id"] != room["id"]}
+        self.kept, self.wins = {w["id"] for w in wins} - self.old, {}
+        if self.kept:
+            focus(room)
+        else:
+            self.show(True)
+        state = dict(named=here["name"], borrowed=[], dropterm=dropterm(), dnd=run("noctalia", "msg", "notification-dnd-status"))
+        STATE.write_text(json.dumps(state))
+        run("noctalia", "msg", "notification-dnd-set", "on")
+        island("hide")
+        if state["dropterm"]:
+            run(str(HOME / ".local/bin/dropterm"))
+        if here["name"] == "arcade":
+            here = next(w for w in ws if w["id"] != here["id"])
+        if not room:
+            act("SetWorkspaceName", name="arcade-back", workspace={"Id": here["id"]})
+            used = {w["workspace_id"] for w in wins}
+            free = [w for w in spaces() if w["output"] == self.output and w["id"] not in used and not w["name"]]
+            room = max(free, key=lambda w: w["idx"]) if free else None
+            if not room:
+                act("FocusWorkspace", reference={"Index": 255})
+                room = next(w for w in spaces() if w["is_focused"])
+            act("SetWorkspaceName", name="arcade", workspace={"Id": room["id"]})
+        elif not named("arcade-back"):
+            act("SetWorkspaceName", name="arcade-back", workspace={"Id": here["id"]})
+        keys = re.findall(r"^\s*((?:Mod|CTRL|ALT)\+\S+)", KEYS.read_text(), re.M | re.I)
+        RULES.write_text(MODE + "binds {\n" + "".join(f'    {k} {{ spawn "true"; }}\n' for k in keys if not KEEP.search(k)) + "}\n")
+        act("LoadConfigFile")
+        act("CloseOverview")
+        focus(named("arcade"))
+        self.stream = socket.socket(socket.AF_UNIX)
+        self.stream.connect(os.environ["NIRI_SOCKET"])
+        self.stream.sendall(b'"EventStream"\n')
+        self.buffer = b""
+        self.sel.register(self.stream, selectors.EVENT_READ, self.events)
+        note("on")
+
+    def exit(self):
+        self.on = self.leaving = False
+        self.settle = 0
+        self.sel.unregister(self.stream)
+        self.stream.close()
+        leave()
+        self.show(False)
+        note("off")
+
+    def play(self, gid):
+        path = GAMES / f"{Path(gid).name}.json"
+        if self.game or not path.exists():
+            return
+        self.game = dict(id=path.stem, name=json.loads(path.read_text())["name"], since=time.time(), seen=False)
+        env = [f"--setenv={k}={os.environ[k]}" for k in ("NIRI_SOCKET", "WAYLAND_DISPLAY", "DISPLAY", "PATH") if k in os.environ]
+        run("systemd-run", "--user", "--collect", "-q", f"--unit=arcade-game-{path.stem}", "-p", "KillMode=process", *env,
+            str(ROOT / "bin/arcade-launch"), path.stem)
+        self.report("starting")
+        self.show(True)
+
+    def borrow_steam(self):
+        for w in windows():
+            if w["app_id"] == "steam" and w["title"] == "Steam":
+                self.borrowed.append(w["id"])
+                self.old.discard(w["id"])
+                STATE.write_text(json.dumps(json.loads(STATE.read_text()) | dict(borrowed=self.borrowed)))
+                self.steam = True
+
+    def guest(self, w):
+        app, title = w["app_id"] or "", w["title"] or ""
+        if w["id"] in self.borrowed:
+            return self.steam
+        if w["id"] in self.old:
+            return app == "steam" and w["is_floating"] and not CHATTER.search(title)
+        if w["id"] in self.kept:
+            return True
+        if app == "steam":
+            return not CHATTER.search(title)
+        if GAME.fullmatch(app) or started_by_us(w["pid"] or 0):
+            return True
+        x11 = w["pid"] and Path(f"/proc/{w['pid']}/comm").read_text().startswith("xwayland-sat")
+        return bool(x11 and self.game)
+
+    def events(self, stream):
+        data = stream.recv(1 << 20)
+        if not data:
+            sys.exit("niri went away")
+        *lines, self.buffer = (self.buffer + data).split(b"\n")
+        if any(x.startswith(b'{"Overview') and b'true' in x for x in lines):
+            act("CloseOverview")
+        if any(re.match(rb'\{"(Window(Opened|Closed|sCh|Focus)|Workspace)', x) for x in lines):
+            self.arrange()
+
+    def arrange(self):
+        all_ws = {w["id"]: w for w in spaces()}
+        room = next((w for w in all_ws.values() if w["name"] == "arcade"), None)
+        if not room:
+            return
+        guests, tiny = [], None
+        for w in windows():
+            try:
+                mine = self.guest(w)
+            except OSError:
+                continue
+            if mine:
+                guests.append(w)
+            if mine and w["workspace_id"] != room["id"] or not mine and w["workspace_id"] == room["id"]:
+                note("move", w["app_id"], repr(w["title"]), "to", "arcade" if mine else "work")
+                target = {"Id": room["id"]} if mine else {"Name": "arcade-back"}
+                act("MoveWindowToWorkspace", window_id=w["id"], reference=target, focus=False)
+        focused = next((w for w in all_ws.values() if w["is_focused"]), None)
+        if focused and focused["id"] != room["id"]:
+            note("view was pulled to workspace", focused["idx"], "- pulled back")
+            focus(room)
+        ids = {w["id"] for w in guests}
+        fresh = ids - set(self.wins)
+        gone = set(self.wins) - ids
+        self.wins = {w["id"]: w for w in guests}
+        real = [w for w in guests if w["app_id"] != "steam"]
+        if self.game and real:
+            self.game["seen"] = self.game["seen"] or time.time()
+            if self.status["state"] != "running":
+                self.report("running")
+        if real and self.steam and fresh:
+            self.steam = False
+        if fresh:
+            self.settle = time.time() + 0.5
+        if not guests:
+            if gone:
+                note("game window gone")
+                if self.game and self.game["seen"] and time.time() - self.game["seen"] > 5:
+                    self.report("exited")
+                elif self.game:
+                    self.report("starting")
+            self.show(True)
+
+    def settled(self):
+        self.settle = 0
+        if not self.wins:
+            return
+        output = ask("FocusedOutput")["FocusedOutput"]["logical"]
+        guests = sorted((w for w in windows() if w["id"] in self.wins), key=lambda w: w["id"])
+        if not guests:
+            return
+        dialogs = [w for w in guests if w["is_floating"]]
+        top = (dialogs or guests)[-1]
+        if not top["is_floating"] and top["app_id"] != "steam" and top["layout"]["window_size"] != [output["width"], output["height"]]:
+            act("FullscreenWindow", id=top["id"])
+        act("FocusWindow", id=top["id"])
+        self.show(True, front=False)
+        note("showing", top["app_id"], repr(top["title"]))
+
+    def tick(self):
+        if self.settle and time.time() >= self.settle:
+            self.settled()
+        if self.leaving and not locked():
+            self.exit()
+        if self.pending and not locked():
+            self.pending = False
+            self.report(self.status["state"], self.status["reason"])
+            self.enter()
+        if not self.game or self.on and self.wins or time.time() - self.game["since"] < 3:
+            return
+        seen, late = self.game["seen"], time.time() - self.game["since"] > 120
+        if run("systemctl", "--user", "is-active", f"arcade-game-{self.game['id']}") not in ("active", "activating"):
+            if seen and time.time() - seen > 5:
+                self.report("exited")
+            else:
+                self.report("failed", "it closed again right after opening" if seen else "it stopped before its window opened")
+        elif late and self.on and not seen:
+            self.report("failed", "no window after 2 minutes")
+
+    def loop(self):
+        env = os.environ | dict(ARCADE_SOCK=str(SOCK), QT_QPA_PLATFORM="wayland")
+        self.qs = subprocess.Popen(["qs", "-p", str(UI)], env=env)
+        while True:
+            if self.settle:
+                wait = max(0, self.settle - time.time())
+            else:
+                wait = 0.1 if self.pending or self.leaving else 2 if self.on and self.game and not self.wins else 5 if self.game and not self.on else None
+            for key, _ in self.sel.select(wait):
+                key.data(key.fileobj)
+            self.tick()
+
+
+def stop(*_):
+    sys.exit(0)
+
+
+if sys.argv[1:] == ["--restore"]:
+    if STATE.exists():
+        leave()
+    else:
+        island("restore")
+    sys.exit()
+signal.signal(signal.SIGTERM, stop)
+mode = Mode()
+signal.signal(signal.SIGCHLD, lambda *_: mode.qs and mode.qs.poll() is not None and sys.exit("the screen died"))
+mode.loop()
