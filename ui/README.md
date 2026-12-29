@@ -9,12 +9,16 @@ The full-screen game screen for Arcade. The game you played last fills the room;
 | Play | A | Cross | Enter, Space |
 | Back, or back to work | B | Circle | Esc, Backspace |
 | Library | Y | Triangle | L |
+| Next, previous room | RB, LB | R1, L1 | Tab, Shift+Tab |
+| Search | X | Square | / |
 | Options | Menu | Options | O |
 
 The mouse works everywhere too. Hints follow whatever you used last. Controllers can be plugged in at any time and are ignored while a game runs.
 
 ## What it shows
 - The row holds four games: the ones played in the last 60 days, newest first, then ones you haven't touched for longest. Everything else is in Library.
+- Library has three rooms. **Installed** is every game here. **Not installed** starts with a few you would probably like, and "Browse all" opens the full list with search. **Deals** has single games, sets and a waiting list; ended offers disappear.
+- Install shows the size, free space and whether the game should run, then hands over to Steam.
 - Options has music, sounds, sound style (Felt, Wood or Cushion), mute, reduced motion, and "Finished", which moves a game to the end.
 - Settings are kept in `~/.config/arcade/ui.json` and `finished.json`.
 
@@ -40,7 +44,9 @@ It connects to the socket in `$ARCADE_SOCK`; the messages are described in `../R
 |---|---|
 | `shell.qml`, `Stage.qml`, `Preview.qml` | Full-screen panel, scaling, test window |
 | `Console.qml` | Home, starting screen and all actions |
-| `Reel.qml`, `Shelf.qml`, `Options.qml` | Home row, library, options |
+| `Reel.qml`, `Shelf.qml`, `Library.qml` | Home row, cover grid, the three rooms |
+| `Ledger.qml`, `Letters.qml`, `Sheet.qml` | Long lists, on-screen keys, side sheet |
+| `Store.qml` | Uninstalled games, installs and deals |
 | `Glide.qml` | The spring behind all movement |
 | `Hero.qml`, `Scene.qml`, `Logo.qml`, `Tile.qml` | Art, drawn fallback, logo, covers |
 | `Hint.qml`, `Glyph.qml` | Button hints |

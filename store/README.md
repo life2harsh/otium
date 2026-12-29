@@ -5,8 +5,8 @@ Data for the F7 game mode: owned Steam games and deals. Buying is always done by
 | Command | Job |
 |---|---|
 | `arcade-owned` | Writes `~/.local/share/arcade/owned.json` from Steam's local files, plus names from the store |
-| `arcade-install <appid>` | Hands the install to Steam and prints progress as JSON lines. `--check` tests space and Steam only, `--status` prints the state once |
-| `arcade-deals` | Writes `~/.local/share/arcade/deals.json`. `-v` shows the tags and games it matched from |
+| `arcade-install <appid>` | Hands the install to Steam and prints progress as JSON lines. `--check` tests space and Steam only, `--status` prints the state once, `--watch` follows a download, `--active` lists downloads |
+| `arcade-deals` | Writes `~/.local/share/arcade/deals.json` and `picks.json`, the few uninstalled games shown first. `-v` shows the tags and games it matched from |
 
 ## Rules
 `~/.config/arcade/deals.json`: `max_total` in rupees, `liked` (appid: weight), `bored_by`, `already_played`, `hidden`, review limits. Changes apply on the next run.

@@ -1,0 +1,3 @@
+binds {
+    F7 allow-when-locked=true allow-inhibiting=false repeat=false hotkey-overlay-title="Game Mode" { spawn "HOME/arcade/bin/arcade-toggle"; }
+}
