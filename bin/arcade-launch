@@ -1,0 +1,74 @@
+#!/usr/bin/env python3
+import fcntl, json, os, subprocess, sys, tempfile, threading, time
+from pathlib import Path
+
+from arcade_fps import frames, hud
+
+DATA = Path.home() / ".local/share/arcade"
+RUN = Path(os.environ["XDG_RUNTIME_DIR"])
+gid = Path(sys.argv[1]).name
+path = DATA / f"games.d/{gid}.json"
+game = json.loads(path.read_text())
+lock = open(RUN / f"arcade-{gid}.lock", "w")
+try:
+    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+except BlockingIOError:
+    sys.exit("already running")
+
+
+def windows():
+    out = subprocess.run(["niri", "msg", "-j", "windows"], capture_output=True, text=True).stdout
+    return {w["id"]: w for w in json.loads(out or "[]")}
+
+
+def steam_pid(appid):
+    tag = b"AppId=%d" % appid
+    for p in Path("/proc").glob("[0-9]*/cmdline"):
+        try:
+            args = p.read_bytes().split(b"\0")
+        except OSError:
+            continue
+        if b"SteamLaunch" in args and tag in args:
+            return p.parent
+
+
+def watch(before, size, stop):
+    while not stop.wait(5):
+        fresh = [w for i, w in windows().items() if i not in before and w["app_id"] not in ("steam", "dev.noctalia.noctalia-qs")]
+        if fresh:
+            size[:] = max((w["layout"]["window_size"] for w in fresh), key=lambda s: s[0] * s[1])
+
+
+size, stop = [None, None], threading.Event()
+threading.Thread(target=watch, args=(set(windows()), size, stop), daemon=True).start()
+fps = low = None
+if game["source"] == "steam":
+    subprocess.Popen(game["launch"], start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    limit = time.time() + 600
+    while not (proc := steam_pid(game["appid"])):
+        if time.time() > limit:
+            sys.exit("the game never started")
+        time.sleep(1)
+    start = time.time()
+    while proc.exists():
+        time.sleep(2)
+else:
+    logs = DATA / "mangohud"
+    logs.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=logs) as folder:
+        start = time.time()
+        subprocess.run(game["launch"], env=os.environ | hud(folder))
+        fps, low = frames(folder)
+stop.set()
+if not (RUN / "arcade.json").exists():
+    subprocess.run(["niri", "msg", "action", "unset-workspace-name", "arcade"], stderr=subprocess.DEVNULL)
+minutes = round((time.time() - start) / 60, 1)
+if minutes >= 1:
+    with open(DATA / "sessions.jsonl", "a") as f:
+        f.write(json.dumps(dict(id=gid, name=game["name"], start=int(start), minutes=minutes, fps_avg=fps,
+                                fps_low=low, width=size[0], height=size[1]), ensure_ascii=False) + "\n")
+    game = json.loads(path.read_text())
+    game |= dict(last_played=int(start), fps=fps or game.get("fps"))
+    tmp = path.with_name(f".{path.name}.{os.getpid()}")
+    tmp.write_text(json.dumps(game, indent=1, ensure_ascii=False))
+    tmp.replace(path)
