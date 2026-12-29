@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-import io, json, os, re, sys, urllib.parse, urllib.request
+import fcntl, io, json, os, re, sys, urllib.parse, urllib.request
 from pathlib import Path
 
 try:
@@ -87,17 +87,18 @@ def crop(data):
     return out.getvalue()
 
 
-def collect(game, appid):
+def collect(game, appid, wanted=WANTED):
     folder, found = ART / game["id"], {}
     folder.mkdir(parents=True, exist_ok=True)
-    for kind, names in WANTED.items():
+    for kind, names in wanted.items():
         mine = next((p for p in (CONF / "art" / game["id"]).glob(f"{kind}.*")), None)
         file = folder / (kind + (".png" if kind == "logo" else ".jpg"))
         if mine:
             found[kind] = str(mine)
             continue
         if not file.exists():
-            data = next((d for n in names[:1] if appid and (d := fetch(f"{CDN}/{appid}/{n}"))), None)
+            data = fetch(f"{CDN.removesuffix('/steam/apps')}/{game['art']}") if kind == "cover" and game.get("art") else None
+            data = data or next((d for n in names[:1] if appid and (d := fetch(f"{CDN}/{appid}/{n}"))), None)
             if not data and appid and (hit := local(appid, kind)):
                 data = hit.read_bytes()
             data = data or next((d for n in names[1:] if appid and (d := fetch(f"{CDN}/{appid}/{n}"))), None) or griddb(game["name"], kind)
@@ -105,12 +106,29 @@ def collect(game, appid):
                 continue
             file.write_bytes(crop(data) if kind == "logo" else data)
         found[kind] = str(file)
-    if Image and "hero" in found:
-        found["tint"] = tint(found["hero"])
+    if Image and (look := found.get("hero") or found.get("cover")):
+        found["tint"] = tint(look)
     return found
 
 
+def save(gid, entry):
+    with open(ART / ".lock", "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        temporary = INDEX.with_suffix(".tmp")
+        temporary.write_text(json.dumps(read(INDEX, {}) | {gid: entry}, indent=1))
+        temporary.replace(INDEX)
+
+
 ART.mkdir(parents=True, exist_ok=True)
+if sys.argv[1:2] == ["--covers"]:
+    known = [read(DATA / f"{n}.json", {}) for n in ("deals", "picks", "owned")]
+    games = [g for k in known for g in [*k.get("games", []), *k.get("singles", []), *k.get("waiting", []), *sum((b["games"] for b in k.get("bundles", [])), [])]]
+    for appid in map(int, sys.argv[2:]):
+        game = next((g for g in games if g["appid"] == appid), None)
+        if game and f"steam-{appid}" not in read(INDEX, {}):
+            game |= dict(id=f"steam-{appid}")
+            save(game["id"], dict(key=[game["name"], appid]) | collect(game, appid, dict(cover=WANTED["cover"])))
+    sys.exit()
 index, override = read(INDEX, {}), read(CONF / "art.json", {})
 for path in sorted((DATA / "games.d").glob("*.json")):
     game = read(path, None)
@@ -121,10 +139,7 @@ for path in sorted((DATA / "games.d").glob("*.json")):
     if old.get("key") == key and "--force" not in sys.argv and all(os.path.exists(old[k]) for k in WANTED if k in old) and "hero" in old:
         continue
     try:
-        index[game["id"]] = dict(key=key) | collect(game, appid or find_appid(game["name"]))
+        save(game["id"], dict(key=key) | collect(game, appid or find_appid(game["name"])))
     except (OSError, ValueError, KeyError) as problem:
         print(game["id"], problem, file=sys.stderr)
         continue
-    temporary = INDEX.with_suffix(".tmp")
-    temporary.write_text(json.dumps(index, indent=1))
-    temporary.replace(INDEX)

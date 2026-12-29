@@ -2,14 +2,14 @@
 import itertools, json, math, re, shutil, sys, time, urllib.request
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "store"))
-from steamdata import API, CACHE, CONF, DATA, STORE, fetch, items, read, write
+from steamdata import API, CACHE, CC, CONF, DATA, STORE, cover, fetch, items, read, requirement, runs, write
 
 RULES = CONF / "deals.json"
 if not RULES.exists():
     CONF.mkdir(parents=True, exist_ok=True)
     shutil.copy(Path(__file__).resolve().parent.parent / "store/deals.default.json", RULES)
 R = json.loads(RULES.read_text())
-CC, CAP, NOW = R["country"], R["max_total"], time.time()
+CAP, NOW = R["max_total"], time.time()
 for old in CACHE.glob("*.json"):
     if NOW - old.stat().st_mtime > 30 * 86400:
         old.unlink()
@@ -21,15 +21,6 @@ VAGUE = {"Singleplayer", "Action", "Adventure", "Indie", "Great Soundtrack", "Mu
          "Classic", "Masterpiece", "Co-op", "Atmospheric", "2D", "3D", "Difficult", "Gore", "Violent", "Mature", "Funny"}
 CROWD = {"Multiplayer", "Online Co-Op", "Team-Based", "Massively Multiplayer", "PvP", "Party Game"}
 ADULT = {"Sexual Content", "NSFW", "Hentai", "Nudity"}
-HEAVY = [(r"RTX|RX\s?[5-9]\d{3}|\bArc\b|GTX\s?(9[6-9]0|10[6-8]0|16\d0)|RX\s?[45][6-9]0|R9", 3),
-         (r"GTX\s?(6[5-9]0|7[5-9]0|950|1050)|RX\s?[45]50|HD\s?7[89]\d0|R7", 2),
-         (r"GTX?S?\s?(\d{3})\b|GeForce|Radeon|Intel|HD\s?\d{4}|Direct\s?X|Shader|OpenGL|\d+\s?MB|integrated", 1)]
-measured = {}
-sessions = DATA / "sessions.jsonl"
-for line in sessions.read_text().splitlines() if sessions.exists() else []:
-    s = json.loads(line)
-    if s.get("fps_avg") and s["id"].startswith("steam-"):
-        measured[int(s["id"][6:])] = s["fps_avg"]
 
 
 def vector(item):
@@ -55,33 +46,6 @@ def plain(name):
 
 def solo(item):
     return 2 in item.get("categories", {}).get("supported_player_categoryids", [])
-
-
-def requirement(app):
-    data = fetch(STORE + "api/appdetails", 24 * 7, appids=app, cc=CC, l="english")[str(app)].get("data") or {}
-    pc = data.get("pc_requirements") or {}
-    text = re.sub(r"<[^>]+>", " ", pc.get("minimum", "")).replace("®", "").replace("™", "")
-    return text, data.get("price_overview") or {}
-
-
-def runs(app, item):
-    if app in measured:
-        return ("measured" if measured[app] >= 30 else "heavy"), f"{measured[app]:.0f} FPS average on this laptop"
-    platform = item.get("platforms", {})
-    deck, native = platform.get("steam_deck_compat_category", 0), platform.get("steamos_linux")
-    text, _ = requirement(app)
-    ram = re.search(r"(\d+)\s*GB\s*(?:of\s*)?RAM", text, re.I)
-    card = re.search(r"(?:Graphics|Video)[^:]*:(.*?)(?:DirectX\s*:|Network\s*:|Storage\s*:|Hard D\w+\s*:|Sound|Additional|$)", text, re.I | re.S)
-    levels = [n for p, n in HEAVY if card and re.search(p, card[1], re.I)]
-    level = 1 if card and re.search(r"Iris|Intel U?HD", card[1], re.I) else max(levels, default=0)
-    if level == 3 or ram and int(ram[1]) > 12:
-        return "heavy", "minimum graphics card or memory is above this laptop"
-    if deck == 1 or not deck and not native:
-        return "unsupported", "no sign that it works on Linux"
-    status = {3: "Steam Deck Verified", 2: "Steam Deck Playable"}.get(deck, "has a Linux version")
-    if level == 1 and (deck >= 2 or native):
-        return "likely", f"{status}, modest minimum graphics"
-    return "uncertain", f"{status}, " + ("minimum graphics card is close to this laptop's limit" if level == 2 else "graphics needs are unclear" if not level else "not rated Verified")
 
 
 def offer(item):
@@ -127,6 +91,7 @@ for tag in top_tags[:4]:
 skip = set(owned) | set(R["already_played"]) | set(R["bored_by"]) | set(R["hidden"])
 names = {plain(g["name"]) for g in owned.values()} | {plain(i["name"]) for i in info.values()}
 pool = {a: i for a, i in items((found | dear) - skip, CC).items() if i.get("type") == 0}
+idle = items([a for a, g in owned.items() if not g["installed"]], CC, 24 * 30)
 for item in list(pool.values()) + list(info.values()):
     for t in item.get("tags", []):
         rarity[t["tagid"]] = rarity.get(t["tagid"], 0) + 1
@@ -135,24 +100,48 @@ tastes = {a: vector(info[a]) for a in main}
 bored = [vector(info[a]) for a in R["bored_by"] if a in info]
 strongest = max(interest.values())
 
-ranked = []
-for app, item in pool.items():
-    review, deal = item.get("reviews", {}).get("summary_filtered", {}), offer(item)
-    if not deal or not deal["price"] or 3 in item.get("content_descriptorids", []) or 4 in item.get("content_descriptorids", []):
-        continue
-    if review.get("review_count", 0) < R["min_reviews"] or review.get("percent_positive", 0) < R["min_positive"]:
-        continue
-    if R["single_player_only"] and not solo(item) or plain(item["name"]) in names or CROWD & set(leading(item)[:8]) or ADULT & set(leading(item)):
-        continue
+
+def match(item):
     own = vector(item)
-    near = sorted(((alike(own, v) * (0.5 + 0.5 * interest[a] / strongest), a) for a, v in tastes.items()), reverse=True)
-    score = near[0][0] + 0.2 * sum(s for s, _ in near[1:5]) - 0.25 * max((alike(own, b) for b in bored), default=0)
-    score *= 0.6 + 0.4 * (review["percent_positive"] - 80) / 20
+    near = sorted(((alike(own, v) * (0.5 + 0.5 * interest[a] / strongest), a) for a, v in tastes.items() if a != item["appid"]), reverse=True)
     seed = near[0][1]
     shared = sorted(set(own) & set(tastes[seed]), key=lambda t: -own[t] * tastes[seed][t])[:3]
-    ranked.append((score, app, dict(appid=app, name=item["name"], **deal, reviews=f"{review['percent_positive']}% of {review['review_count']:,}",
-                  like=info[seed]["name"], reason=f"Like {info[seed]['name']}: " + ", ".join(tag_names[t] for t in shared),
-                  url=f"{STORE}app/{app}/")))
+    score = near[0][0] + 0.2 * sum(s for s, _ in near[1:5]) - 0.25 * max((alike(own, b) for b in bored), default=0)
+    return score, info[seed]["name"], f"Like {info[seed]['name']}: " + ", ".join(tag_names[t] for t in shared)
+
+
+def fits(item):
+    lead = leading(item)
+    return (solo(item) or not R["single_player_only"]) and not CROWD & set(lead[:8]) and not ADULT & set(lead)
+
+
+def praise(item):
+    review = item.get("reviews", {}).get("summary_filtered", {})
+    return review.get("percent_positive", 0), review.get("review_count", 0)
+
+
+picks, likes = [], []
+rest = [i for a, i in idle.items() if fits(i) and a not in {*R["already_played"], *R["bored_by"], *R["hidden"]} and owned[a]["playtime_minutes"] < 600]
+for (score, like, reason), item in sorted(((match(i), i) for i in rest if praise(i)[0] >= 80), key=lambda p: -p[0][0]):
+    label, why = runs(item["appid"], item, 24 * 30)
+    if label in ("likely", "measured") and likes.count(like) < 2:
+        likes.append(like)
+        picks.append(dict(appid=item["appid"], name=item["name"], reason=reason, runs=label, runs_why=why, art=cover(item)))
+    if len(picks) == R.get("max_picks", 5):
+        break
+write(DATA / "picks.json", dict(updated=int(NOW), games=picks))
+
+ranked = []
+for app, item in pool.items():
+    (percent, count), deal = praise(item), offer(item)
+    if not deal or not deal["price"] or {3, 4} & set(item.get("content_descriptorids", [])):
+        continue
+    if count < R["min_reviews"] or percent < R["min_positive"] or not fits(item) or plain(item["name"]) in names:
+        continue
+    score, like, reason = match(item)
+    score *= 0.6 + 0.4 * (percent - 80) / 20
+    ranked.append((score, app, dict(appid=app, name=item["name"], **deal, reviews=f"{percent}% of {count:,}", like=like, reason=reason,
+                  art=cover(item), url=f"{STORE}app/{app}/")))
 ranked.sort(reverse=True, key=lambda r: r[0])
 
 
