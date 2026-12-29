@@ -1,0 +1,338 @@
+import QtQuick
+import Quickshell
+
+Item {
+    id: root
+    property int sel: 0
+    property string view: "home"
+    property bool sheet: false
+    property string mark: ""
+    property string stay: ""
+    property real bump: 0
+    readonly property bool launching: Service.busy
+    readonly property var chosen: launching ? Games.find(Service.game) : view === "shelf" ? shelf.game : Games.row[sel] ?? null
+    readonly property var shown: launching ? chosen : view === "shelf" ? browsed : Games.find(stay) ?? Games.row[Math.min(sel, Games.row.length - 1)] ?? null
+    readonly property int slot: shown ? Games.row.findIndex(g => g.id === shown.id) : -1
+    property var browsed: null
+    readonly property var tint: Games.look(shown).tint
+    readonly property bool more: Games.all.length > Games.row.length
+    readonly property bool quiet: view === "home" && !launching
+    property color glow: Theme.dusk(tint, 0.13)
+    Behavior on glow { ColorAnimation { duration: Theme.smooth * 1.3; easing.type: Easing.OutQuad } }
+    onSlotChanged: if (slot >= 0) art.aim = slot
+    Timer { interval: 130; running: root.view === "shelf" && root.browsed !== shelf.game; onTriggered: root.browsed = shelf.game }
+    Timer { id: rebound; interval: 70; onTriggered: root.bump = 0 }
+
+    Glide { id: spot; aim: root.sel + root.bump; pull: 190; damp: 0.86 }
+    Glide { id: words; aim: root.sel; pull: 95 }
+    Glide { id: art; pull: 52 }
+    Glide { id: depth; aim: root.view === "shelf" && !root.launching ? 1 : 0; pull: 120 }
+    Glide { id: away; aim: root.launching ? 1 : 0; pull: 42 }
+    Glide { id: side; aim: root.sheet && !root.launching ? 1 : 0; pull: 170 }
+    Glide { id: dawn; aim: Service.up ? 1 : 0; pull: 16 }
+    Glide { id: rise; aim: Service.up && !Service.waiting ? 1 : 0; pull: 34 }
+    readonly property real home: rise.value * Math.pow(1 - Math.min(1, depth.value), 2) * Math.pow(1 - Math.min(1, away.value), 2)
+
+    function play() {
+        if (!chosen || Service.busy) return
+        const at = Games.row.findIndex(g => g.id === chosen.id), id = chosen.id
+        if (at >= 0) sel = at
+        Sound.play("launch")
+        Service.play(id)
+    }
+    function go(where) { Sound.play(where === "home" ? "back" : "select"); if (where === "shelf") browsed = shelf.game; view = where }
+    function act(what) {
+        if (!Service.awake) return
+        if (launching) {
+            if (what === "back") Service.send("toggle")
+            if ((what === "steam" || what === "library") && slow.shown) Service.send("steam")
+            return
+        }
+        if (Service.phase === "failed") Service.phase = "idle"
+        stay = ""
+        if (what === "options") { Sound.play(sheet ? "back" : "select"); sheet = !sheet; return }
+        if (sheet) { if (what === "back") { Sound.play("back"); sheet = false } else options.act(what); return }
+        if (view === "shelf") {
+            if (what === "back" || what === "library") go("home")
+            else if (what === "go") play()
+            else Sound.play(shelf.move(what) ? "move" : "edge")
+            return
+        }
+        const last = Games.row.length - (more ? 0 : 1)
+        if (what === "back") Service.send("toggle")
+        else if (what === "library") { shelf.index = Math.min(sel, Games.all.length - 1); go("shelf") }
+        else if (what === "go") chosen ? play() : more && act("library")
+        else if (what === "left" || what === "right") {
+            const next = sel + (what === "left" ? -1 : 1)
+            if (next < 0 || next > last) { bump = next < 0 ? -0.16 : 0.16; rebound.restart(); return Sound.play("edge") }
+            sel = next
+            Sound.play("move")
+        }
+    }
+    function arrive(unlocked) {
+        sel = 0
+        mark = ""
+        stay = ""
+        view = "home"
+        sheet = false
+        for (const g of [spot, words, art, depth, away, side]) g.settle()
+        if (unlocked) dawn.settle()
+        else { dawn.from(0); hero.restart(); Sound.play("open") }
+        rise.from(0)
+    }
+    Component.onCompleted: if (Service.up) arrive(false)
+    Connections {
+        target: Service
+        function onOpened(unlocked) { root.arrive(unlocked) }
+        function onQueued() { root.arrive(true); rise.settle(); hero.restart(); Sound.play("open") }
+    }
+    Connections { target: Pad; function onAction(what) { root.act(what) } }
+    Connections {
+        target: Games
+        function onAllChanged() {
+            const at = Games.row.findIndex(g => g.id === root.mark)
+            root.stay = ""
+            root.sel = at < 0 ? Math.min(root.sel, Math.max(0, Games.row.length - 1)) : at
+            shelf.index = Math.min(shelf.index, Math.max(0, Games.all.length - 1))
+        }
+    }
+    onSelChanged: mark = Games.row[sel]?.id ?? ""
+    Connections {
+        target: Service
+        function onPhaseChanged() {
+            if (Service.busy) { root.sheet = false; return }
+            root.mark = Service.game
+            root.sel = Math.max(0, Games.row.findIndex(g => g.id === root.mark))
+            root.mark = Service.game
+            root.stay = Service.game
+            root.view = "home"
+        }
+    }
+    focus: true
+    Keys.onPressed: e => {
+        const what = { [Qt.Key_Return]: "go", [Qt.Key_Enter]: "go", [Qt.Key_Space]: "go", [Qt.Key_Left]: "left", [Qt.Key_Right]: "right", [Qt.Key_Up]: "up",
+                       [Qt.Key_Down]: "down", [Qt.Key_Escape]: "back", [Qt.Key_Backspace]: "back", [Qt.Key_L]: "library", [Qt.Key_O]: "options", [Qt.Key_S]: "steam" }[e.key]
+        if (!what) return
+        e.accepted = true
+        Pad.kind = "keys"
+        if (!e.isAutoRepeat || ["left", "right", "up", "down"].includes(what)) act(what)
+    }
+
+    Rectangle { anchors.fill: parent; color: root.glow }
+    Item {
+        anchors.fill: parent
+        opacity: Math.min(1, dawn.value)
+        Hero { id: hero; anchors.fill: parent; at: art.value; guest: root.slot < 0 ? root.shown : null; moving: Service.awake; push: away.value }
+        Rectangle {
+            y: 400
+            width: parent.width
+            height: 471
+            gradient: Gradient {
+                GradientStop { position: 0; color: Qt.alpha(root.glow, 0) }
+                GradientStop { position: 0.55; color: Qt.alpha(root.glow, 0.62) }
+                GradientStop { position: 1; color: root.glow }
+            }
+        }
+        Rectangle {
+            width: parent.width
+            height: 210
+            gradient: Gradient {
+                GradientStop { position: 0; color: Qt.alpha(root.glow, 0.62) }
+                GradientStop { position: 1; color: Qt.alpha(root.glow, 0) }
+            }
+        }
+        Rectangle { y: 870; width: parent.width; height: parent.height - y; color: root.glow }
+        Rectangle {
+            width: parent.width * 0.62
+            height: parent.height
+            gradient: Gradient {
+                orientation: Gradient.Horizontal
+                GradientStop { position: 0; color: Qt.alpha(root.glow, 0.96) }
+                GradientStop { position: 0.2; color: Qt.alpha(root.glow, 0.84) }
+                GradientStop { position: 0.55; color: Qt.alpha(root.glow, 0.36) }
+                GradientStop { position: 1; color: Qt.alpha(root.glow, 0) }
+            }
+        }
+        Rectangle {
+            anchors.fill: parent
+            color: root.glow
+            opacity: Math.max(depth.value * 0.86, away.value * 0.5, side.value * 0.4)
+        }
+    }
+
+    component Face: Logo {
+        property real near: 0
+        centred: root.launching
+        x: (Theme.margin + 90 * (1 - near) * (1 - away.value)) * (1 - away.value) + (root.width - width) / 2 * away.value
+        y: (528 - height) * (1 - away.value) + ((root.height - height) / 2 - 40) * away.value
+        scale: 1 + 0.15 * away.value
+        opacity: Math.min(1, dawn.value) * Math.max(0, near) * (1 - Theme.soften(depth.value * 2))
+        visible: opacity > 0.002
+    }
+    Repeater {
+        model: ScriptModel { values: Games.row; objectProp: "id" }
+        Face {
+            required property var modelData
+            required property int index
+            game: modelData
+            near: root.launching && root.slot !== index || root.stay && root.slot < 0 ? 0 : 1 - Theme.soften(Math.abs(index - words.value) * 1.9)
+        }
+    }
+    Face { game: root.slot < 0 && (root.launching || root.stay) ? root.shown : null; near: game ? 1 : 0 }
+
+    Row {
+        x: Theme.margin
+        y: 562
+        spacing: 28
+        readonly property int near: Math.round(words.value)
+        readonly property real clear: 1 - Theme.soften(Math.abs(words.value - near) * 2.2)
+        id: line
+        opacity: root.home * Theme.soften(Games.row.length - words.value)
+        visible: opacity > 0.002
+        Rectangle {
+            width: label.width + 56
+            height: 64
+            radius: 32
+            color: Theme.text
+            Row {
+                id: label
+                anchors.centerIn: parent
+                spacing: 14
+                Glyph { action: "go"; ink: Theme.ink; anchors.verticalCenter: parent.verticalCenter }
+                Text {
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: "Play"
+                    color: Theme.ink
+                    font { family: Theme.face; weight: Font.Bold; variableAxes: Theme.weigh(Font.Bold); pixelSize: 26 }
+                }
+            }
+            TapHandler { onTapped: root.act("go") }
+            HoverHandler { cursorShape: Qt.PointingHandCursor }
+        }
+        Text {
+            anchors.verticalCenter: parent.verticalCenter
+            text: Service.phase === "failed" ? Service.title + " didn't start: " + Service.reason : Games.when(Games.row[line.near])
+            opacity: line.clear
+            color: Service.phase === "failed" ? Theme.warn : Theme.text
+            font { family: Theme.face; weight: Font.Medium; variableAxes: Theme.weigh(Font.Medium); pixelSize: 24 }
+        }
+        Text {
+            anchors.verticalCenter: parent.verticalCenter
+            opacity: line.clear
+            visible: !!Games.row[line.near]?.fps && Service.phase !== "failed"
+            text: "Runs at " + Math.round(Games.row[line.near]?.fps ?? 0) + " FPS"
+            color: Theme.soft
+            font { family: Theme.face; weight: Font.Medium; variableAxes: Theme.weigh(Font.Medium); pixelSize: 24 }
+        }
+    }
+
+    Reel {
+        at: spot.value
+        more: root.more
+        glow: root.glow
+        opacity: root.home
+        visible: opacity > 0.002
+        y: root.height - 80 - height + 110 * (1 - Math.min(1, root.home))
+        onPicked: index => {
+            if (root.sel === index) return root.act("go")
+            root.stay = ""
+            root.sel = index
+            if (index === Games.row.length) root.act("library"); else Sound.play("move")
+        }
+    }
+
+    Shelf {
+        id: shelf
+        anchors.fill: parent
+        depth: depth.value
+        warm: Service.up && dawn.value < 0.7
+        open: root.view === "shelf" && !root.launching
+        onUsed: root.act("go")
+    }
+
+    Column {
+        anchors.horizontalCenter: parent.horizontalCenter
+        y: root.height / 2 + 200
+        spacing: 26
+        opacity: Theme.soften(away.value * 1.6 - 0.6)
+        visible: opacity > 0.002
+        Text {
+            anchors.horizontalCenter: parent.horizontalCenter
+            text: "Starting " + Service.title
+            color: Theme.text
+            font { family: Theme.face; weight: Font.Medium; variableAxes: Theme.weigh(Font.Medium); pixelSize: 27 }
+        }
+        Rectangle {
+            anchors.horizontalCenter: parent.horizontalCenter
+            width: 260
+            height: 4
+            radius: 2
+            color: Qt.alpha(Theme.text, 0.2)
+            Rectangle {
+                id: runner
+                width: 70
+                height: 4
+                radius: 2
+                SequentialAnimation on x {
+                    running: Service.phase === "starting" && Service.awake
+                    loops: Animation.Infinite
+                    NumberAnimation { from: 0; to: 190; duration: 1500; easing.type: Easing.InOutSine }
+                    NumberAnimation { from: 190; to: 0; duration: 1500; easing.type: Easing.InOutSine }
+                }
+            }
+        }
+    }
+    Timer {
+        id: slow
+        property bool shown: false
+        interval: 12000
+        running: Service.phase === "starting" && Service.awake && root.chosen?.source === "steam"
+        onRunningChanged: shown = false
+        onTriggered: shown = true
+    }
+
+    Row {
+        anchors { right: parent.right; rightMargin: Theme.margin; bottom: parent.bottom; bottomMargin: 40 }
+        spacing: 40
+        opacity: rise.value * (1 - side.value)
+        Hint { visible: root.launching && slow.shown; action: "steam"; label: "Show Steam"; onUsed: root.act("steam") }
+        Hint { visible: !root.launching && (root.view === "shelf" || !root.chosen) && Games.all.length > 0; action: "go"; label: root.chosen ? "Play" : "Open library"; onUsed: root.act("go") }
+        Hint { visible: root.quiet && root.more && !!root.chosen; action: "library"; label: "Library"; onUsed: root.act("library") }
+        Hint { visible: !root.launching; action: "options"; label: "Options"; onUsed: root.act("options") }
+        Hint { action: "back"; label: root.view === "shelf" && !root.launching ? "Back" : "Back to work"; onUsed: root.act("back") }
+    }
+    Text {
+        anchors { right: parent.right; rightMargin: Theme.margin; top: parent.top; topMargin: 72 }
+        text: Qt.formatTime(clock.date, "h:mm ap")
+        color: Theme.text
+        opacity: 0.92 * Math.min(1, dawn.value) * (1 - away.value) * (1 - side.value)
+        font { family: Theme.face; weight: Font.DemiBold; variableAxes: Theme.weigh(Font.DemiBold); pixelSize: 28; features: ({ "tnum": 1 }) }
+        SystemClock { id: clock; enabled: Service.awake; precision: SystemClock.Minutes }
+    }
+    Column {
+        anchors.centerIn: parent
+        visible: Games.loaded && Games.all.length === 0
+        spacing: 14
+        Text {
+            anchors.horizontalCenter: parent.horizontalCenter
+            text: "No games here yet"
+            color: Theme.text
+            font { family: Theme.face; weight: Font.ExtraBold; variableAxes: Theme.weigh(Font.ExtraBold); pixelSize: 52 }
+        }
+        Text {
+            anchors.horizontalCenter: parent.horizontalCenter
+            text: "Install one in Steam and it will show up the next time you open this."
+            color: Theme.soft
+            font { family: Theme.face; weight: Font.Medium; variableAxes: Theme.weigh(Font.Medium); pixelSize: 24 }
+        }
+    }
+    Options {
+        id: options
+        open: root.sheet && !root.launching
+        slide: side.value
+        game: root.chosen
+        tint: root.tint
+        onLeave: Service.send("toggle")
+        onClose: root.act("back")
+    }
+}
