@@ -33,6 +33,7 @@ Singleton {
             : days < 60 ? "Played " + Math.round(days / 7) + " weeks ago" : "Last played in " + new Date(game.last_played * 1000).toLocaleString(Qt.locale("en"), "MMMM yyyy")
     }
     function refresh() { list.running = true }
+    function sync() { finder.running = Settings.live }
     function resort() { all = sort(all) }
 
     Process {
@@ -50,14 +51,14 @@ Singleton {
         }
     }
     Process {
-        id: sync
-        running: !Settings.preview
-        command: ["sh", "-c", 'nice "$1"/arcade-sync; nice python3 -I "$2"/art.py', "sh", Settings.bin, Quickshell.shellDir]
-        onExited: root.refresh()
+        id: finder
+        running: Settings.live
+        command: ["sh", "-c", 'nice "$1"/arcade-sync; nice python3 -I "$2"/art.py; nice "$1"/arcade-owned >/dev/null', "sh", Settings.bin, Quickshell.shellDir]
+        onExited: { root.refresh(); Store.refresh() }
     }
     Connections {
         target: Service
-        function onOpened() { root.refresh(); sync.running = !Settings.preview }
+        function onOpened() { root.refresh(); root.sync() }
         function onPhaseChanged() { if (!Service.busy) root.refresh() }
     }
 }

@@ -3,20 +3,12 @@ import QtQuick
 Rectangle {
     id: root
     property bool open: false
-    property var game
+    property string title
+    property var notes: []
+    property var rows: []
     property var tint: [0.7, 0.5]
     property int index: 0
-    signal leave()
     signal close()
-    readonly property var rows: [
-        { label: "Music", level: Settings.music, turn: d => Settings.music = d },
-        { label: "Sounds", level: Settings.sounds, turn: d => Settings.sounds = d },
-        { label: "Sound style", choice: Sound.styles[Settings.style], turn: d => Settings.style = (Settings.style + d + Sound.styles.length) % Sound.styles.length },
-        { label: "Mute everything", on: Settings.muted, press: () => Settings.muted = !Settings.muted },
-        { label: "Reduce motion", on: Settings.calm, press: () => Settings.calm = !Settings.calm },
-        ...(game ? [{ label: "Finished this game", on: Settings.finished.includes(game.id), press: () => Settings.finish(game.id) }] : []),
-        { label: "Back to work", press: () => root.leave() }
-    ]
     function act(what) {
         const row = rows[index]
         if (what === "up" || what === "down") {
@@ -41,6 +33,7 @@ Rectangle {
         }
     }
     onOpenChanged: if (open) index = 0
+    onRowsChanged: index = Math.min(index, Math.max(0, rows.length - 1))
     width: 620
     height: parent.height
     property real slide: 0
@@ -52,17 +45,34 @@ Rectangle {
         anchors { fill: parent; margins: 56; topMargin: 84 }
         spacing: 6
         Text {
-            text: "Options"
+            width: parent.width
+            text: root.title
+            wrapMode: Text.Wrap
+            maximumLineCount: 3
+            elide: Text.ElideRight
             color: Theme.text
-            bottomPadding: 26
+            bottomPadding: root.notes.length ? 6 : 26
             font { family: Theme.face; weight: Font.ExtraBold; variableAxes: Theme.weigh(Font.ExtraBold); pixelSize: 46; letterSpacing: -0.6 }
         }
+        Repeater {
+            model: root.notes
+            Text {
+                required property string modelData
+                width: parent.width
+                wrapMode: Text.Wrap
+                text: modelData
+                color: Theme.soft
+                bottomPadding: 8
+                font { family: Theme.face; weight: Font.Medium; variableAxes: Theme.weigh(Font.Medium); pixelSize: 23 }
+            }
+        }
+        Item { width: 1; height: 20; visible: root.notes.length > 0 }
         Repeater {
             model: root.rows.length
             Rectangle {
                 id: line
                 required property int index
-                readonly property var row: root.rows[index]
+                readonly property var row: root.rows[index] ?? ({})
                 readonly property bool on: root.index === index
                 readonly property color ink: on ? Theme.ink : Theme.text
                 width: parent.width
@@ -72,7 +82,7 @@ Rectangle {
                 Behavior on color { ColorAnimation { duration: Theme.quick * 0.6 } }
                 Text {
                     anchors { verticalCenter: parent.verticalCenter; left: parent.left; leftMargin: 24 }
-                    text: line.row.label
+                    text: line.row.label ?? ""
                     color: line.ink
                     font { family: Theme.face; weight: Font.DemiBold; variableAxes: Theme.weigh(Font.DemiBold); pixelSize: 25 }
                 }
@@ -124,5 +134,12 @@ Rectangle {
         anchors { left: parent.left; leftMargin: 80; bottom: parent.bottom; bottomMargin: 40 }
         spacing: 34
         Hint { action: "back"; label: "Close"; onUsed: root.close() }
+    }
+    Text {
+        anchors { right: parent.right; rightMargin: 80; bottom: parent.bottom; bottomMargin: 46 }
+        text: Settings.title
+        color: Theme.soft
+        opacity: 0.6
+        font { family: Theme.face; weight: Font.DemiBold; variableAxes: Theme.weigh(Font.DemiBold); pixelSize: 20 }
     }
 }

@@ -16,7 +16,7 @@ Item {
         color: "#33000000"
         Loader {
             anchors.fill: parent
-            active: !!root.game && art.status !== Image.Ready && art.status !== Image.Loading
+            active: !!root.game && !root.game.plain && art.status !== Image.Ready && art.status !== Image.Loading
             sourceComponent: Item {
                 Scene { anchors.fill: parent; look: root.look }
                 Text {
@@ -31,6 +31,16 @@ Item {
                 }
             }
         }
+        Text {
+            visible: !!root.game?.plain
+            anchors { fill: parent; margins: 16 }
+            text: root.game?.name ?? ""
+            color: Theme.text
+            wrapMode: Text.Wrap
+            horizontalAlignment: Text.AlignHCenter
+            verticalAlignment: Text.AlignVCenter
+            font { family: Theme.face; weight: Font.Bold; variableAxes: Theme.weigh(Font.Bold); pixelSize: 26 }
+        }
         Image {
             id: art
             anchors.fill: parent
@@ -40,6 +50,15 @@ Item {
             asynchronous: true
             mipmap: true
         }
+    }
+    Rectangle {
+        readonly property var job: Store.jobs[root.game?.appid]
+        visible: job?.state === "downloading"
+        anchors { left: parent.left; right: parent.right; bottom: parent.bottom; margins: 14 }
+        height: 6
+        radius: 3
+        color: "#66000000"
+        Rectangle { width: parent.width * (parent.job?.percent ?? 0) / 100; height: 6; radius: 3; color: Theme.text }
     }
     TapHandler { onTapped: root.used() }
     HoverHandler { cursorShape: Qt.PointingHandCursor }

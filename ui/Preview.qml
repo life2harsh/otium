@@ -24,6 +24,7 @@ FloatingWindow {
         target: "ui"
         function act(what: string): void { stage.view.act(what) }
         function hear(json: string): void { Service.hear(JSON.parse(json)) }
+        function type(text: string): void { for (const c of text) stage.view.type(c) }
         function pad(kind: string): void { Pad.kind = kind }
         function shot(path: string): void { stage.grabToImage(r => r.saveToFile(path)) }
         function drive(steps: string, gap: int): void { driver.steps = steps.split(","); driver.interval = gap; driver.restart() }
@@ -35,6 +36,6 @@ FloatingWindow {
             return text
         }
         function count(): int { return root.frames }
-        function where(): string { return JSON.stringify({ view: stage.view.view, sel: stage.view.sel, game: stage.view.chosen?.id, phase: Service.phase, sheet: stage.view.sheet, style: Settings.style, fade: Sound.fade, row: Games.row.map(g => g.id) }) }
+        function where(): string { return JSON.stringify({ view: stage.view.view, sel: stage.view.sel, place: stage.view.place, game: stage.view.chosen?.id, phase: Service.phase, sheet: stage.view.sheet, style: Settings.style, fade: Sound.fade, row: Games.row.map(g => g.id) }) }
     }
 }

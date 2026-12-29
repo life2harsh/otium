@@ -5,9 +5,9 @@ Rectangle {
     id: root
     property string action
     property color ink: "white"
-    readonly property string shape: Pad.kind === "sony" ? ({ go: "cross", back: "ring", library: "peak" })[action] ?? "" : ""
-    readonly property string letter: Pad.kind === "keys" ? ({ go: "Enter", back: "Esc", library: "L", options: "O", steam: "S" })[action]
-        : ({ go: "A", back: "B", library: "Y", steam: "Y" })[action] ?? ""
+    readonly property string shape: Pad.kind === "sony" ? ({ go: "cross", back: "ring", library: "peak", search: "box" })[action] ?? "" : ""
+    readonly property string letter: Pad.kind === "keys" ? ({ go: "Enter", back: "Esc", library: "L", options: "O", steam: "S", search: "/", next: "Tab" })[action]
+        : ({ go: "A", back: "B", library: "Y", steam: "Y", search: "X", next: "RB" })[action] ?? ""
     implicitHeight: 34
     implicitWidth: Pad.kind === "keys" ? Math.max(34, label.width + 20) : 34
     radius: Pad.kind === "keys" ? 9 : 17
@@ -41,7 +41,7 @@ Rectangle {
             joinStyle: ShapePath.RoundJoin
             PathSvg {
                 path: root.shape === "cross" ? "M1 1 L13 13 M13 1 L1 13"
-                    : root.shape === "ring" ? "M7 0.5 A6.5 6.5 0 1 1 6.99 0.5" : "M7 1 L13.5 12.5 L0.5 12.5 Z"
+                    : root.shape === "ring" ? "M7 0.5 A6.5 6.5 0 1 1 6.99 0.5" : root.shape === "box" ? "M1 1 H13 V13 H1 Z" : "M7 1 L13.5 12.5 L0.5 12.5 Z"
             }
         }
     }

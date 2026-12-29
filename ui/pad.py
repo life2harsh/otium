@@ -4,7 +4,7 @@ import array, ctypes, fcntl, glob, os, select, signal, struct, time
 ctypes.CDLL(None).prctl(1, signal.SIGTERM)
 
 SOUTH, EAST, START = 304, 305, 315
-TOP = {"sony": 307, "xbox": 308}
+TOP, SIDE, LEFT, RIGHT = {"sony": 307, "xbox": 308}, {"sony": 308, "xbox": 307}, 310, 311
 WAYS = {0: ("left", "right"), 1: ("up", "down"), 16: ("left", "right"), 17: ("up", "down")}
 HOLD, REPEAT, ECHO = 0.38, 0.11, 0.08
 
@@ -24,7 +24,8 @@ class Pad:
             raise OSError
         vendor = open(f"/sys/class/input/{os.path.basename(path)}/device/id/vendor").read().strip()
         self.kind = "sony" if vendor == "054c" else "xbox"
-        self.actions = {SOUTH: "go", EAST: "back", START: "options", TOP[self.kind]: "library"}
+        self.actions = {SOUTH: "go", EAST: "back", START: "options", TOP[self.kind]: "library",
+                        SIDE[self.kind]: "search", LEFT: "prev", RIGHT: "next"}
         self.lean, self.held, self.due = {}, None, 0
 
 

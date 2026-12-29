@@ -9,6 +9,8 @@ Singleton {
     readonly property string conf: Quickshell.env("ARCADE_CONF") ?? home + "/.config/arcade"
     readonly property string bin: Quickshell.env("ARCADE_BIN") ?? Quickshell.shellDir + "/../bin"
     readonly property bool preview: !!Quickshell.env("ARCADE_PREVIEW")
+    readonly property bool live: !preview || !!Quickshell.env("ARCADE_LIVE")
+    readonly property string title: name.text().trim() || "Game mode"
     property alias music: saved.music
     property alias sounds: saved.sounds
     property alias muted: saved.muted
@@ -21,6 +23,7 @@ Singleton {
         done.ids = done.ids.includes(id) ? done.ids.filter(x => x !== id) : done.ids.concat(id)
         doneFile.writeAdapter()
     }
+    FileView { id: name; path: Quickshell.shellDir + "/../NAME"; blockLoading: true; printErrors: false }
     FileView {
         id: file
         path: conf + "/ui.json"
