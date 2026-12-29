@@ -3,7 +3,7 @@ import json, os, re, selectors, signal, socket, subprocess, sys, time
 from pathlib import Path
 
 ROOT, HOME = Path(__file__).resolve().parent.parent, Path.home()
-UI = ROOT / "screen"
+UI = ROOT / "ui"
 RUN = Path(os.environ.get("ARCADE_RUN_DIR", os.environ["XDG_RUNTIME_DIR"]))
 STATE, RULES, SOCK, LOG = RUN / "arcade.json", RUN / "arcade.kdl", RUN / "arcade.sock", RUN / "arcade.log"
 GAME_STATE = RUN / "arcade-game.json"
