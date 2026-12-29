@@ -1,0 +1,23 @@
+#!/usr/bin/env python3
+import re, sys, time
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "store"))
+from steamdata import DATA, items, licences, manifests, played, write
+
+NOT_GAMES = re.compile(r"Dedicated Server|\bEditor\b|\bUGC\b|Public Test|\bSDK\b", re.I)
+apps, times, local = licences(), played(), manifests()
+info = items(apps, "IN", hours=24 * 30)
+me = max((m["LastOwner"] for m in local.values()), key=[m["LastOwner"] for m in local.values()].count, default=None)
+games = []
+for app, billing in apps.items():
+    item = info.get(app)
+    if not item or item.get("type") != 0 or NOT_GAMES.search(item["name"]):
+        continue
+    manifest = local.get(app)
+    minutes, last = times.get(app, (0, None))
+    owner = None if not manifest else "you" if manifest["LastOwner"] == me else "family"
+    games.append(dict(appid=app, name=item["name"], installed=bool(manifest) and int(manifest["StateFlags"]) & 4 > 0,
+                      playtime_minutes=minutes, last_played=last, owner=owner, free=billing <= {0, 12}))
+games.sort(key=lambda g: (-(g["last_played"] or 0), g["name"].lower()))
+write(DATA / "owned.json", dict(updated=int(time.time()), games=games))
+print(f"{len(games)} games, {sum(not g['installed'] for g in games)} not installed")

@@ -1,0 +1,60 @@
+#!/usr/bin/env python3
+import json, re, shutil, subprocess, sys, time
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "store"))
+from steamdata import DATA, STEAM, STORE, fetch, manifests, read
+
+
+def say(state, **more):
+    print(json.dumps(dict(state=state, **more)), flush=True)
+    return state
+
+
+def need_gb(app):
+    data = fetch(STORE + "api/appdetails", 24 * 30, appids=app, cc="in", l="english")[str(app)].get("data", {})
+    text = re.sub(r"<[^>]+>", " ", (data.get("pc_requirements") or {}).get("minimum", ""))
+    found = re.search(r"(?:Storage|Hard Drive|Hard Disk)[^:]*:\s*([\d.]+)\s*(GB|MB)", text, re.I)
+    return float(found[1]) / (1024 if found[2].upper() == "MB" else 1) if found else None
+
+
+def progress(app):
+    m = manifests().get(app)
+    if not m:
+        return "waiting", 0
+    if int(m["StateFlags"]) == 4:
+        return "installed", 100
+    done, total = int(m.get("BytesDownloaded", 0)), int(m.get("BytesToDownload", 0))
+    return "downloading", round(100 * done / total) if total else 0
+
+
+args = [a for a in sys.argv[1:] if not a.startswith("--")]
+if len(args) != 1 or not args[0].isdigit():
+    sys.exit("usage: arcade-install [--check|--status] <appid>")
+app = int(args[0])
+game = next((g for g in read(DATA / "owned.json", {}).get("games", []) if g["appid"] == app), None)
+if not game:
+    sys.exit(say("failed", reason="not in your Steam library") and 1)
+if "--status" in sys.argv or progress(app)[0] == "installed":
+    state, percent = progress(app)
+    say(state, percent=percent)
+    sys.exit()
+need, free = need_gb(app), shutil.disk_usage(STEAM).free / 2**30
+if free < (need or 10) + 10:
+    sys.exit(say("failed", reason=f"needs {need or 'about 10'} GB plus 10 GB spare, {free:.0f} GB free") and 1)
+if subprocess.run(["pgrep", "-f", "steamrt64/steam "], capture_output=True).returncode:
+    sys.exit(say("failed", reason="Steam isn't running") and 1)
+if "--check" in sys.argv:
+    say("ok", need_gb=need, free_gb=round(free))
+    sys.exit()
+subprocess.Popen(["steam", f"steam://install/{app}"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+last, started = None, time.time()
+while True:
+    now = progress(app)
+    if now != last:
+        say(now[0], percent=now[1])
+        last = now
+    if now[0] == "installed":
+        break
+    if now[0] == "waiting" and time.time() - started > 600:
+        sys.exit(say("failed", reason="not confirmed in Steam within 10 minutes") and 1)
+    time.sleep(3)
