@@ -1,0 +1,9 @@
+[Unit]
+Description=Arcade: notice new games
+
+[Path]
+PathChanged=%h/Downloads
+PathChanged=%h/.local/share/Steam/steamapps
+
+[Install]
+WantedBy=default.target
