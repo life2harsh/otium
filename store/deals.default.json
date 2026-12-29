@@ -1,0 +1,15 @@
+{
+ "country": "IN",
+ "max_total": 1500,
+ "min_reviews": 2000,
+ "min_positive": 85,
+ "seeds": 9,
+ "max_singles": 3,
+ "max_bundles": 2,
+ "max_waiting": 5,
+ "single_player_only": true,
+ "liked": {},
+ "already_played": [],
+ "bored_by": [],
+ "hidden": []
+}

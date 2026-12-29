@@ -1,0 +1,222 @@
+#!/usr/bin/env python3
+import itertools, json, math, re, shutil, sys, time, urllib.request
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "store"))
+from steamdata import API, CACHE, CONF, DATA, STORE, fetch, items, read, write
+
+RULES = CONF / "deals.json"
+if not RULES.exists():
+    CONF.mkdir(parents=True, exist_ok=True)
+    shutil.copy(Path(__file__).resolve().parent.parent / "store/deals.default.json", RULES)
+R = json.loads(RULES.read_text())
+CC, CAP, NOW = R["country"], R["max_total"], time.time()
+for old in CACHE.glob("*.json"):
+    if NOW - old.stat().st_mtime > 30 * 86400:
+        old.unlink()
+owned = {g["appid"]: g for g in read(DATA / "owned.json", {"games": []})["games"]}
+if not owned:
+    sys.exit("run arcade-owned first")
+tag_names = {t["tagid"]: t["name"] for t in fetch(API + "IStoreService/GetTagList/v1/", 24 * 30, language="english")["response"]["tags"]}
+VAGUE = {"Singleplayer", "Action", "Adventure", "Indie", "Great Soundtrack", "Multiplayer", "Casual", "Controller",
+         "Classic", "Masterpiece", "Co-op", "Atmospheric", "2D", "3D", "Difficult", "Gore", "Violent", "Mature", "Funny"}
+CROWD = {"Multiplayer", "Online Co-Op", "Team-Based", "Massively Multiplayer", "PvP", "Party Game"}
+ADULT = {"Sexual Content", "NSFW", "Hentai", "Nudity"}
+HEAVY = [(r"RTX|RX\s?[5-9]\d{3}|\bArc\b|GTX\s?(9[6-9]0|10[6-8]0|16\d0)|RX\s?[45][6-9]0|R9", 3),
+         (r"GTX\s?(6[5-9]0|7[5-9]0|950|1050)|RX\s?[45]50|HD\s?7[89]\d0|R7", 2),
+         (r"GTX?S?\s?(\d{3})\b|GeForce|Radeon|Intel|HD\s?\d{4}|Direct\s?X|Shader|OpenGL|\d+\s?MB|integrated", 1)]
+measured = {}
+sessions = DATA / "sessions.jsonl"
+for line in sessions.read_text().splitlines() if sessions.exists() else []:
+    s = json.loads(line)
+    if s.get("fps_avg") and s["id"].startswith("steam-"):
+        measured[int(s["id"][6:])] = s["fps_avg"]
+
+
+def vector(item):
+    tags = [(t["tagid"], t["weight"]) for t in item.get("tags", []) if tag_names.get(t["tagid"]) not in VAGUE]
+    top = max((w for _, w in tags), default=1)
+    raw = {t: math.sqrt(w / top) * rarity.get(t, 1) for t, w in tags}
+    size = math.sqrt(sum(v * v for v in raw.values())) or 1
+    return {t: v / size for t, v in raw.items()}
+
+
+def leading(item):
+    return [tag_names.get(t["tagid"]) for t in item.get("tags", [])]
+
+
+def alike(a, b):
+    return sum(v * b.get(t, 0) for t, v in a.items())
+
+
+def plain(name):
+    name = re.sub(r"\(.*?\)|[^\w\s]", "", name.lower())
+    return " ".join(re.sub(r"\b(definitive|remastered|redux|classic|legacy|complete|deluxe|enhanced|ultimate|goty|game of the year|directors cut|edition)\b", "", name).split())
+
+
+def solo(item):
+    return 2 in item.get("categories", {}).get("supported_player_categoryids", [])
+
+
+def requirement(app):
+    data = fetch(STORE + "api/appdetails", 24 * 7, appids=app, cc=CC, l="english")[str(app)].get("data") or {}
+    pc = data.get("pc_requirements") or {}
+    text = re.sub(r"<[^>]+>", " ", pc.get("minimum", "")).replace("®", "").replace("™", "")
+    return text, data.get("price_overview") or {}
+
+
+def runs(app, item):
+    if app in measured:
+        return ("measured" if measured[app] >= 30 else "heavy"), f"{measured[app]:.0f} FPS average on this laptop"
+    platform = item.get("platforms", {})
+    deck, native = platform.get("steam_deck_compat_category", 0), platform.get("steamos_linux")
+    text, _ = requirement(app)
+    ram = re.search(r"(\d+)\s*GB\s*(?:of\s*)?RAM", text, re.I)
+    card = re.search(r"(?:Graphics|Video)[^:]*:(.*?)(?:DirectX\s*:|Network\s*:|Storage\s*:|Hard D\w+\s*:|Sound|Additional|$)", text, re.I | re.S)
+    levels = [n for p, n in HEAVY if card and re.search(p, card[1], re.I)]
+    level = 1 if card and re.search(r"Iris|Intel U?HD", card[1], re.I) else max(levels, default=0)
+    if level == 3 or ram and int(ram[1]) > 12:
+        return "heavy", "minimum graphics card or memory is above this laptop"
+    if deck == 1 or not deck and not native:
+        return "unsupported", "no sign that it works on Linux"
+    status = {3: "Steam Deck Verified", 2: "Steam Deck Playable"}.get(deck, "has a Linux version")
+    if level == 1 and (deck >= 2 or native):
+        return "likely", f"{status}, modest minimum graphics"
+    return "uncertain", f"{status}, " + ("minimum graphics card is close to this laptop's limit" if level == 2 else "graphics needs are unclear" if not level else "not rated Verified")
+
+
+def offer(item):
+    options = [o for o in item.get("purchase_options", []) if o.get("included_game_count") == 1 and o.get("packageid")]
+    best = item.get("best_purchase_option") or {}
+    if best.get("included_game_count") != 1 or not best.get("packageid"):
+        best = min(options, key=lambda o: int(o["final_price_in_cents"]), default=None)
+    if not best:
+        return None
+    ends = [d["discount_end_date"] for d in best.get("active_discounts", []) if d.get("discount_end_date")]
+    return dict(price=int(best["final_price_in_cents"]) / 100, discount=best.get("discount_pct", 0), ends=min(ends, default=None))
+
+
+def search(tag, **more):
+    page = fetch(STORE + "search/results/", query="", start=0, count=100, cc=CC.lower(), l="english",
+                 infinite=1, category1=998, tags=tag, **more)
+    return {int(x) for x in re.findall(r'data-ds-appid="(\d+)"', page["results_html"])}
+
+
+past = {a: g for a, g in owned.items() if g["playtime_minutes"] >= 30}
+liked = {int(a): w for a, w in R["liked"].items()}
+info = items(list(past) + list(liked) + R["bored_by"], CC, 24 * 30)
+rarity = {}
+interest = dict(liked)
+for app, game in past.items():
+    if app in info and solo(info[app]) and app not in R["bored_by"]:
+        age = (NOW - (game["last_played"] or 0)) / 86400 / 365
+        interest[app] = interest.get(app, 0) + math.log2(1 + game["playtime_minutes"] / 60) * 0.5 ** age
+interest = {a: w for a, w in interest.items() if a in info}
+common = {}
+for app, weight in interest.items():
+    for tag, value in vector(info[app]).items():
+        common[tag] = common.get(tag, 0) + weight * value
+main = sorted(interest, key=interest.get, reverse=True)[:R["seeds"]]
+top_tags = sorted(common, key=common.get, reverse=True)[:3]
+for app in main:
+    top_tags += [t["tagid"] for t in info[app].get("tags", []) if tag_names.get(t["tagid"]) not in VAGUE | ADULT and t["tagid"] not in top_tags][:1]
+found, dear = set(), set()
+for tag in top_tags:
+    found |= search(tag, specials=1, maxprice=CAP, sort_by="Reviews_DESC")
+for tag in top_tags[:4]:
+    dear |= search(tag, filter="topsellers")
+skip = set(owned) | set(R["already_played"]) | set(R["bored_by"]) | set(R["hidden"])
+names = {plain(g["name"]) for g in owned.values()} | {plain(i["name"]) for i in info.values()}
+pool = {a: i for a, i in items((found | dear) - skip, CC).items() if i.get("type") == 0}
+for item in list(pool.values()) + list(info.values()):
+    for t in item.get("tags", []):
+        rarity[t["tagid"]] = rarity.get(t["tagid"], 0) + 1
+rarity = {t: math.log(1 + (len(pool) + len(info)) / n) for t, n in rarity.items()}
+tastes = {a: vector(info[a]) for a in main}
+bored = [vector(info[a]) for a in R["bored_by"] if a in info]
+strongest = max(interest.values())
+
+ranked = []
+for app, item in pool.items():
+    review, deal = item.get("reviews", {}).get("summary_filtered", {}), offer(item)
+    if not deal or not deal["price"] or 3 in item.get("content_descriptorids", []) or 4 in item.get("content_descriptorids", []):
+        continue
+    if review.get("review_count", 0) < R["min_reviews"] or review.get("percent_positive", 0) < R["min_positive"]:
+        continue
+    if R["single_player_only"] and not solo(item) or plain(item["name"]) in names or CROWD & set(leading(item)[:8]) or ADULT & set(leading(item)):
+        continue
+    own = vector(item)
+    near = sorted(((alike(own, v) * (0.5 + 0.5 * interest[a] / strongest), a) for a, v in tastes.items()), reverse=True)
+    score = near[0][0] + 0.2 * sum(s for s, _ in near[1:5]) - 0.25 * max((alike(own, b) for b in bored), default=0)
+    score *= 0.6 + 0.4 * (review["percent_positive"] - 80) / 20
+    seed = near[0][1]
+    shared = sorted(set(own) & set(tastes[seed]), key=lambda t: -own[t] * tastes[seed][t])[:3]
+    ranked.append((score, app, dict(appid=app, name=item["name"], **deal, reviews=f"{review['percent_positive']}% of {review['review_count']:,}",
+                  like=info[seed]["name"], reason=f"Like {info[seed]['name']}: " + ", ".join(tag_names[t] for t in shared),
+                  url=f"{STORE}app/{app}/")))
+ranked.sort(reverse=True, key=lambda r: r[0])
+
+
+def history(games):
+    env = CONF / "env"
+    key = re.search(r"^ITAD_KEY=(\S+)", env.read_text() if env.exists() else "", re.M)
+    if not key:
+        return
+    base = "https://api.isthereanydeal.com/games/"
+    try:
+        ids = {}
+        for game in games:
+            with urllib.request.urlopen(f"{base}lookup/v1?key={key[1]}&appid={game['appid']}", timeout=20) as reply:
+                ids[json.load(reply)["game"]["id"]] = game
+        ask = urllib.request.Request(f"{base}historylow/v1?key={key[1]}&country={CC}", json.dumps(list(ids)).encode(), {"Content-Type": "application/json"})
+        with urllib.request.urlopen(ask, timeout=20) as reply:
+            for row in json.load(reply):
+                ids[row["id"]]["lowest"] = row["low"]["amount"] if "amount" in row["low"] else row["low"]["price"]["amount"]
+    except (OSError, ValueError, KeyError):
+        print("price history unavailable, skipped")
+
+
+def series(name):
+    return " ".join(re.sub(r"[^\w ]", "", name.lower()).split()[:2])
+
+
+good, waiting = [], []
+for score, app, game in ranked[:90]:
+    if len(good) >= 14 and len(waiting) >= R["max_waiting"]:
+        break
+    dear = game["price"] > CAP
+    if dear and len(waiting) >= R["max_waiting"] or sum(g["like"] == game["like"] for g in good) >= 3:
+        continue
+    label, why = runs(app, pool[app])
+    if label == "unsupported" or series(game["name"]) in {series(g["name"]) for g in good + waiting}:
+        continue
+    price = requirement(app)[1]
+    if price and (price["currency"] != "INR" or price["final"] / 100 != game["price"]):
+        continue
+    game |= dict(runs=label, runs_why=why, score=round(score, 3))
+    if dear or label == "heavy":
+        if len(waiting) < R["max_waiting"]:
+            why = "costs more than your limit" if label != "heavy" else "too heavy for this laptop"
+            waiting.append(game | dict(target_price=min(CAP // 2, round(game["price"] / 2)), waiting_for=why))
+    elif len(good) < 14:
+        game["score"] = round(score * (0.75 if label == "uncertain" else 1), 3)
+        good.append(game)
+
+good.sort(key=lambda g: -g["score"])
+bundles, left = [], list(good)
+while len(bundles) < R["max_bundles"]:
+    choices = [c for n in (2, 3) for c in itertools.combinations(left, n) if sum(g["price"] for g in c) <= CAP]
+    if not choices:
+        break
+    best = max(choices, key=lambda c: sum(g["score"] for g in c) + 0.15 * len({g["like"] for g in c}))
+    bundles.append(dict(total=sum(g["price"] for g in best), games=list(best)))
+    left = [g for g in left if g not in best]
+singles = []
+for game in left:
+    if len(singles) < R["max_singles"] and game["like"] not in {g["like"] for g in singles}:
+        singles.append(game)
+history(singles + [g for b in bundles for g in b["games"]] + waiting)
+write(DATA / "deals.json", dict(updated=int(NOW), currency="INR", limit=CAP, singles=singles,
+                               bundles=bundles, waiting=waiting))
+print(f"{len(pool)} checked, {len(good)} good, {len(bundles)} bundles, {len(waiting)} waiting")
+if "-v" in sys.argv:
+    print("tags:", [tag_names[t] for t in top_tags], "seeds:", [info[a]["name"] for a in main])
