@@ -4,7 +4,7 @@ from pathlib import Path
 
 ROOT, HOME = Path(__file__).resolve().parent.parent, Path.home()
 sys.path.insert(0, str(ROOT / "store"))
-from steamdata import CONF, START_LIMIT, steam_command, steam_root
+from steamdata import CONF, START_LIMIT, libraries, steam_command, steam_root
 
 UI = ROOT / "ui"
 RUN = Path(os.environ.get("ARCADE_RUN_DIR", os.environ["XDG_RUNTIME_DIR"]))
@@ -137,6 +137,10 @@ def friends():
     return set(re.findall(r'"(?:name|\d+)"\s+"([^"]+)"', text))
 
 
+def installs():
+    return {f.name for p in libraries() for f in (Path(p) / "steamapps").glob("appmanifest_*.acf")}
+
+
 def note(*words):
     with LOG.open("a") as f:
         print(time.strftime("%T"), *words, file=f)
@@ -168,7 +172,7 @@ class Mode:
         self.front = True
         self.game = self.shown = self.stream = None
         self.steam, self.want = False, 0
-        self.wins, self.old, self.kept, self.borrowed, self.settle = {}, set(), set(), [], 0
+        self.wins, self.old, self.kept, self.done, self.borrowed, self.settle = {}, set(), set(), set(), [], 0
         self.sel, self.screens = selectors.DefaultSelector(), []
         SOCK.unlink(missing_ok=True)
         self.server = socket.socket(socket.AF_UNIX)
@@ -270,7 +274,7 @@ class Mode:
         self.output, self.on, self.borrowed, self.old, self.friends = here["output"], True, [], set(), friends()
         wins = windows()
         self.old = {w["id"] for w in wins if not room or w["workspace_id"] != room["id"]}
-        self.kept, self.wins = {w["id"] for w in wins} - self.old, {}
+        self.kept, self.wins, self.done, self.apps = {w["id"] for w in wins} - self.old, {}, set(), installs()
         if self.kept:
             focus(room)
         else:
@@ -346,6 +350,12 @@ class Mode:
                 self.steam = True
                 break
 
+    def return_steam(self):
+        note("download started, Steam goes back")
+        self.steam, self.want, self.apps = False, 0, installs()
+        self.done |= set(self.wins)
+        self.arrange()
+
     def chatter(self, title):
         return CHATTER.search(title) or title in self.friends
 
@@ -353,6 +363,8 @@ class Mode:
         app, title = w["app_id"] or "", w["title"] or ""
         if w["id"] in self.borrowed:
             return self.steam
+        if w["id"] in self.done:
+            return False
         if w["id"] in self.kept:
             return True
         if app == "steam":
@@ -417,6 +429,7 @@ class Mode:
                     self.report("exited")
                 elif self.game:
                     self.report("starting")
+            self.apps = installs()
             self.show(True)
 
     def settled(self):
@@ -437,7 +450,14 @@ class Mode:
         self.show(True, front=False)
         note("showing", top["app_id"], repr(top["title"]))
 
+    def shopping(self):
+        return self.on and not self.game and self.wins and all(w["app_id"] == "steam" for w in self.wins.values())
+
     def tick(self):
+        if self.status["locked"] and not self.locked():
+            self.publish()
+        if self.shopping() and installs() - self.apps:
+            self.return_steam()
         if self.settle and time.time() >= self.settle:
             self.settled()
         if self.leaving and not self.locked():
@@ -465,7 +485,7 @@ class Mode:
             if self.settle:
                 wait = max(0, self.settle - time.time())
             else:
-                wait = 0.1 if self.pending or self.leaving else 2 if self.on and self.game and not self.wins else 5 if self.game and not self.on else None
+                wait = 0.1 if self.pending or self.leaving else 1 if self.status["locked"] or self.shopping() else 2 if self.on and self.game and not self.wins else 5 if self.game and not self.on else None
             for key, _ in self.sel.select(wait):
                 key.data(key.fileobj)
             self.tick()
