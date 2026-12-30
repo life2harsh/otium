@@ -4,18 +4,16 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "store"))
 from steamdata import API, CACHE, CC, CONF, DATA, STORE, cover, fetch, items, read, requirement, runs, write
 
-RULES = CONF / "deals.json"
+RULES, DEFAULTS = CONF / "deals.json", Path(__file__).resolve().parent.parent / "store/deals.default.json"
 if not RULES.exists():
     CONF.mkdir(parents=True, exist_ok=True)
-    shutil.copy(Path(__file__).resolve().parent.parent / "store/deals.default.json", RULES)
-R = json.loads(RULES.read_text())
+    shutil.copy(DEFAULTS, RULES)
+R = json.loads(DEFAULTS.read_text()) | json.loads(RULES.read_text())
 CAP, NOW = R["max_total"], time.time()
 for old in CACHE.glob("*.json"):
     if NOW - old.stat().st_mtime > 30 * 86400:
         old.unlink()
 owned = {g["appid"]: g for g in read(DATA / "owned.json", {"games": []})["games"]}
-if not owned:
-    sys.exit("run arcade-owned first")
 tag_names = {t["tagid"]: t["name"] for t in fetch(API + "IStoreService/GetTagList/v1/", 24 * 30, language="english")["response"]["tags"]}
 VAGUE = {"Singleplayer", "Action", "Adventure", "Indie", "Great Soundtrack", "Multiplayer", "Casual", "Controller",
          "Classic", "Masterpiece", "Co-op", "Atmospheric", "2D", "3D", "Difficult", "Gore", "Violent", "Mature", "Funny"}
@@ -84,9 +82,9 @@ top_tags = sorted(common, key=common.get, reverse=True)[:3]
 for app in main:
     top_tags += [t["tagid"] for t in info[app].get("tags", []) if tag_names.get(t["tagid"]) not in VAGUE | ADULT and t["tagid"] not in top_tags][:1]
 found, dear = set(), set()
-for tag in top_tags:
+for tag in top_tags or [""]:
     found |= search(tag, specials=1, maxprice=CAP, sort_by="Reviews_DESC")
-for tag in top_tags[:4]:
+for tag in top_tags[:4] or [""]:
     dear |= search(tag, filter="topsellers")
 skip = set(owned) | set(R["already_played"]) | set(R["bored_by"]) | set(R["hidden"])
 names = {plain(g["name"]) for g in owned.values()} | {plain(i["name"]) for i in info.values()}
@@ -98,16 +96,17 @@ for item in list(pool.values()) + list(info.values()):
 rarity = {t: math.log(1 + (len(pool) + len(info)) / n) for t, n in rarity.items()}
 tastes = {a: vector(info[a]) for a in main}
 bored = [vector(info[a]) for a in R["bored_by"] if a in info]
-strongest = max(interest.values())
+strongest = max(interest.values(), default=1)
 
 
 def match(item):
+    if not tastes:
+        return 0.5, item["name"], ""
     own = vector(item)
     near = sorted(((alike(own, v) * (0.5 + 0.5 * interest[a] / strongest), a) for a, v in tastes.items() if a != item["appid"]), reverse=True)
     seed = near[0][1]
-    shared = sorted(set(own) & set(tastes[seed]), key=lambda t: -own[t] * tastes[seed][t])[:3]
     score = near[0][0] + 0.2 * sum(s for s, _ in near[1:5]) - 0.25 * max((alike(own, b) for b in bored), default=0)
-    return score, info[seed]["name"], f"Like {info[seed]['name']}: " + ", ".join(tag_names[t] for t in shared)
+    return score, info[seed]["name"], f"Like {info[seed]['name']}"
 
 
 def fits(item):
@@ -123,10 +122,10 @@ def praise(item):
 picks, likes = [], []
 rest = [i for a, i in idle.items() if fits(i) and a not in {*R["already_played"], *R["bored_by"], *R["hidden"]} and owned[a]["playtime_minutes"] < 600]
 for (score, like, reason), item in sorted(((match(i), i) for i in rest if praise(i)[0] >= 80), key=lambda p: -p[0][0]):
-    label, why = runs(item["appid"], item, 24 * 30)
-    if label in ("likely", "measured") and likes.count(like) < 2:
+    verdict = runs(item["appid"], item, 24 * 30)
+    if verdict["runs"] in ("likely", "measured") and likes.count(like) < 2:
         likes.append(like)
-        picks.append(dict(appid=item["appid"], name=item["name"], reason=reason, runs=label, runs_why=why, art=cover(item)))
+        picks.append(dict(appid=item["appid"], name=item["name"], reason=reason, art=cover(item), **verdict))
     if len(picks) == R.get("max_picks", 5):
         break
 write(DATA / "picks.json", dict(updated=int(NOW), games=picks))
@@ -168,23 +167,25 @@ def series(name):
     return " ".join(re.sub(r"[^\w ]", "", name.lower()).split()[:2])
 
 
-good, waiting = [], []
+good, waiting, currency = [], [], None
 for score, app, game in ranked[:90]:
     if len(good) >= 14 and len(waiting) >= R["max_waiting"]:
         break
     dear = game["price"] > CAP
     if dear and len(waiting) >= R["max_waiting"] or sum(g["like"] == game["like"] for g in good) >= 3:
         continue
-    label, why = runs(app, pool[app])
+    verdict = runs(app, pool[app])
+    label = verdict["runs"]
     if label == "unsupported" or series(game["name"]) in {series(g["name"]) for g in good + waiting}:
         continue
     price = requirement(app)[1]
-    if price and (price["currency"] != "INR" or price["final"] / 100 != game["price"]):
+    currency = currency or price.get("currency")
+    if price and (price["currency"] != currency or price["final"] / 100 != game["price"]):
         continue
-    game |= dict(runs=label, runs_why=why, score=round(score, 3))
+    game |= dict(**verdict, score=round(score, 3))
     if dear or label == "heavy":
         if len(waiting) < R["max_waiting"]:
-            why = "costs more than your limit" if label != "heavy" else "too heavy for this laptop"
+            why = "costs more than your limit" if label != "heavy" else "too heavy"
             waiting.append(game | dict(target_price=min(CAP // 2, round(game["price"] / 2)), waiting_for=why))
     elif len(good) < 14:
         game["score"] = round(score * (0.75 if label == "uncertain" else 1), 3)
@@ -204,7 +205,7 @@ for game in left:
     if len(singles) < R["max_singles"] and game["like"] not in {g["like"] for g in singles}:
         singles.append(game)
 history(singles + [g for b in bundles for g in b["games"]] + waiting)
-write(DATA / "deals.json", dict(updated=int(NOW), currency="INR", limit=CAP, singles=singles,
+write(DATA / "deals.json", dict(updated=int(NOW), currency=currency, limit=CAP, singles=singles,
                                bundles=bundles, waiting=waiting))
 print(f"{len(pool)} checked, {len(good)} good, {len(bundles)} bundles, {len(waiting)} waiting")
 if "-v" in sys.argv:
