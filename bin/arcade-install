@@ -16,14 +16,23 @@ def need_gb(app):
     return float(found[1]) / (1024 if found[2].upper() == "MB" else 1) if found else None
 
 
+def on_disk(path):
+    try:
+        return path.lstat().st_blocks * 512
+    except OSError:
+        return 0
+
+
 def progress(app):
     m = manifests().get(app)
     if not m:
         return "waiting", 0
     if int(m["StateFlags"]) == 4:
         return "installed", 100
-    done, total = int(m.get("BytesDownloaded", 0)), int(m.get("BytesToDownload", 0))
-    return "downloading", round(100 * done / total) if total else 0
+    told, size = (int(m.get(k, 0)) for k in ("BytesDownloaded", "BytesToDownload"))
+    files = (f for lib in libraries() for f in Path(lib, "steamapps/downloading", str(app)).rglob("*"))
+    disk, staged = sum(on_disk(f) for f in files), int(m.get("BytesToStage", 0))
+    return "downloading", min(99, int(100 * max(told / size if size else 0, disk / staged if staged else 0)))
 
 
 def steam_up():
