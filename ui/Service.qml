@@ -8,13 +8,14 @@ Singleton {
     property bool up: Settings.preview
     property bool front: true
     property bool waiting: false
+    property bool locked: false
     property string output: ""
     property string phase: "idle"
     property string game: ""
     property string reason: ""
     property string title: ""
     property string last: ""
-    readonly property bool awake: up && front && !waiting
+    readonly property bool awake: up && front && !waiting && !locked
     readonly property bool busy: phase === "starting" || phase === "running"
     signal opened(bool unlocked)
     signal queued()
@@ -24,7 +25,7 @@ Singleton {
     }
     function play(id) { send("play " + id) }
     function hear(m) {
-        const behind = waiting, was = up && !waiting, now = m.game ?? { state: "idle" }, stamp = JSON.stringify(now)
+        const behind = waiting, was = up && !waiting, now = Object.assign({ state: "idle" }, m.game, { locked: undefined, queued: undefined }), stamp = JSON.stringify(now)
         if (m.output) output = m.output
         if (stamp !== last) {
             const stale = now.state === "failed" && last === ""
@@ -35,6 +36,7 @@ Singleton {
         }
         front = m.front
         waiting = !!m.waiting
+        locked = !!m.game?.locked
         up = m.up
         if (up && !waiting && !was) opened(behind)
         if (waiting && !behind) queued()

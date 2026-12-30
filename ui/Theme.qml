@@ -9,6 +9,7 @@ Singleton {
     readonly property color ink: "#10101A"
     readonly property color warn: "#FFC27A"
     readonly property int margin: 104
+    readonly property int panel: 620
     readonly property int quick: Settings.calm ? 0 : 220
     readonly property int smooth: Settings.calm ? 0 : 520
     readonly property int slow: Settings.calm ? 200 : 900

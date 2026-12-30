@@ -18,11 +18,14 @@ def ask(fd, code, size, kind="B"):
 class Pad:
     def __init__(self, path):
         self.fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
-        self.buttons, self.axes = ask(self.fd, 0x34, 512, "H"), ask(self.fd, 0x32, 64)
-        if SOUTH not in self.buttons:
+        try:
+            self.buttons, self.axes = ask(self.fd, 0x34, 512, "H"), ask(self.fd, 0x32, 64)
+            if SOUTH not in self.buttons:
+                raise LookupError
+            vendor = open(f"/sys/class/input/{os.path.basename(path)}/device/id/vendor").read().strip()
+        except (OSError, LookupError):
             os.close(self.fd)
-            raise OSError
-        vendor = open(f"/sys/class/input/{os.path.basename(path)}/device/id/vendor").read().strip()
+            raise
         self.kind = "sony" if vendor == "054c" else "xbox"
         self.actions = {SOUTH: "go", EAST: "back", START: "options", TOP[self.kind]: "library",
                         SIDE[self.kind]: "search", LEFT: "prev", RIGHT: "next"}
@@ -47,8 +50,10 @@ while True:
     for path in present - set(pads) - skip:
         try:
             pads[path] = Pad(path)
-        except OSError:
+        except LookupError:
             skip.add(path)
+        except OSError:
+            continue
     kind = "sony" if any(p.kind == "sony" for p in pads.values()) else "xbox" if pads else "keys"
     if kind != shown:
         shown = kind

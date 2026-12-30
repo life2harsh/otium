@@ -34,12 +34,13 @@ Rectangle {
     }
     onOpenChanged: if (open) index = 0
     onRowsChanged: index = Math.min(index, Math.max(0, rows.length - 1))
-    width: 620
+    width: Theme.panel
     height: parent.height
     property real slide: 0
     x: parent.width - width * slide
     visible: x < parent.width
     color: Theme.dusk(tint, 0.13)
+    MouseArea { anchors.fill: parent; hoverEnabled: true; onWheel: {} }
 
     Column {
         anchors { fill: parent; margins: 56; topMargin: 84 }
@@ -87,6 +88,7 @@ Rectangle {
                     font { family: Theme.face; weight: Font.DemiBold; variableAxes: Theme.weigh(Font.DemiBold); pixelSize: 25 }
                 }
                 TapHandler { onTapped: { root.index = line.index; root.act("go") } }
+                HoverHandler { cursorShape: Qt.PointingHandCursor }
                 Row {
                     anchors { verticalCenter: parent.verticalCenter; right: parent.right; rightMargin: 24 }
                     visible: line.row.level !== undefined
@@ -130,16 +132,10 @@ Rectangle {
             }
         }
     }
-    Row {
+    Hint {
         anchors { left: parent.left; leftMargin: 80; bottom: parent.bottom; bottomMargin: 40 }
-        spacing: 34
-        Hint { action: "back"; label: "Close"; onUsed: root.close() }
-    }
-    Text {
-        anchors { right: parent.right; rightMargin: 80; bottom: parent.bottom; bottomMargin: 46 }
-        text: Settings.title
-        color: Theme.soft
-        opacity: 0.6
-        font { family: Theme.face; weight: Font.DemiBold; variableAxes: Theme.weigh(Font.DemiBold); pixelSize: 20 }
+        action: "back"
+        label: "Close"
+        onUsed: root.close()
     }
 }

@@ -6,6 +6,8 @@ FocusScope {
     property bool lit: true
     property bool hushed: false
     property bool open: false
+    property real veil: 0
+    readonly property real edge: width - Theme.panel - grid.x
     property alias index: grid.currentIndex
     readonly property var game: games[grid.currentIndex] ?? null
     readonly property int across: Math.floor(grid.width / grid.cellWidth)
@@ -50,7 +52,7 @@ FocusScope {
             x: cols.value * grid.cellWidth + (grid.cellWidth - width) / 2
             y: lines.value * grid.cellHeight + (grid.cellHeight - height) / 2
             visible: grid.count > 0
-            opacity: root.lit ? 1 : 0.35
+            opacity: (root.lit ? 1 : 0.35) * (x + width > root.edge ? 1 - root.veil : 1)
             radius: 21
             color: "transparent"
             border { width: 3; color: Theme.text }
@@ -67,7 +69,7 @@ FocusScope {
                 anchors.centerIn: parent
                 width: 184
                 scale: 1 + 0.08 * cell.near
-                opacity: root.hushed ? 0.62 + 0.38 * cell.near : 1
+                opacity: (root.hushed ? 0.62 + 0.38 * cell.near : 1) * (cell.x + cell.width > root.edge ? 1 - root.veil : 1)
                 game: cell.modelData
                 onUsed: { if (cell.index === grid.currentIndex) root.used(); else { grid.currentIndex = cell.index; Sound.play("move") } }
             }
