@@ -18,12 +18,12 @@ Singleton {
         return list.filter(g => g.installed && g.status === "ready").sort((a, b) => rank(a) - rank(b)
             || (rank(a) === 0 ? b.last_played - a.last_played : (a.last_played ?? 0) - (b.last_played ?? 0)))
     }
+    function file(path) { return path ? "file://" + encodeURI(path).replace(/#/g, "%23").replace(/\?/g, "%3F") : "" }
     function look(game) {
         const a = game ? art[game.id] ?? {} : {}
         let seed = 7
         for (const c of game?.name ?? "") seed = (seed * 31 + c.charCodeAt(0)) % 9973
-        return { hero: a.hero ? "file://" + a.hero : "", logo: a.logo ? "file://" + a.logo : "",
-                 cover: a.cover ? "file://" + a.cover : game?.cover ? "file://" + game.cover : "",
+        return { hero: file(game?.wall ?? a.hero), logo: file(a.logo), cover: file(a.cover ?? game?.cover),
                  tint: a.tint ?? [(seed % 360) / 360, 0.6], seed: seed }
     }
     function when(game) {

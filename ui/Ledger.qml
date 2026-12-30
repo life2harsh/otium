@@ -5,6 +5,7 @@ Item {
     property var entries: []
     property int index: 0
     property bool open: false
+    property real veil: 0
     property var lines: () => []
     readonly property var game: entries[index]?.head ? null : entries[index] ?? null
     readonly property int unit: 58
@@ -80,7 +81,7 @@ Item {
                     id: side
                     anchors { right: parent.right; rightMargin: 24; verticalCenter: parent.verticalCenter; verticalCenterOffset: row.entry.head ? 8 : 0 }
                     readonly property var job: Store.jobs[row.entry.appid]
-                    text: row.entry.side ?? (row.entry.price ? Store.money(row.entry.price) : job?.state === "downloading" ? job.percent + "%" : "")
+                    text: row.entry.side ?? (row.entry.price ? Store.money(row.entry.price) : job?.state === "downloading" && !row.on ? job.percent + "%" : "")
                     color: row.on ? Theme.text : Theme.soft
                     opacity: row.entry.head ? 0.75 : 1
                     font { family: Theme.face; weight: Font.Medium; variableAxes: Theme.weigh(Font.Medium); pixelSize: row.entry.head ? 21 : 25; features: ({ "tnum": 1 }) }
@@ -93,11 +94,12 @@ Item {
     }
     Item {
         id: side
-        x: 980
+        x: 980 + 60 * root.veil
         width: parent.width - x
         height: parent.height
-        opacity: root.seen && root.seen.id === root.game?.id ? 1 : 0
-        Behavior on opacity { NumberAnimation { duration: Theme.quick } }
+        property real shown: root.seen && root.seen.id === root.game?.id ? 1 : 0
+        opacity: shown * (1 - root.veil)
+        Behavior on shown { NumberAnimation { duration: Theme.quick } }
         Tile { id: poster; width: 270; game: root.seen }
         Column {
             anchors { left: poster.right; leftMargin: 40; right: parent.right }

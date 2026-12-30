@@ -1,28 +1,20 @@
 #!/usr/bin/env python3
 import fcntl, io, json, os, re, sys, urllib.parse, urllib.request
 from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "store"))
+from steamdata import CC, CONF, DATA, items, read, steam_root, write
 
 try:
     from PIL import Image
 except ImportError:
     Image = None
 
-HOME = Path.home()
-DATA = Path(os.environ.get("ARCADE_DATA", HOME / ".local/share/arcade"))
-CONF = Path(os.environ.get("ARCADE_CONF", HOME / ".config/arcade"))
 ART, INDEX = DATA / "art", DATA / "art/index.json"
-CACHE = HOME / ".local/share/Steam/appcache/librarycache"
+CACHE = steam_root() / "appcache/librarycache"
 CDN = "https://shared.steamstatic.com/store_item_assets/steam/apps"
 DELISTED = {"grandtheftautoiii": 12100, "grandtheftautovicecity": 12110, "grandtheftautosanandreas": 12120}
 WANTED = dict(hero=("library_hero_2x.jpg", "library_hero.jpg"), logo=("logo_2x.png", "logo.png"),
               cover=("library_600x900_2x.jpg", "library_600x900.jpg", "library_capsule.jpg"))
-
-
-def read(path, default):
-    try:
-        return json.loads(path.read_text())
-    except (OSError, ValueError):
-        return default
 
 
 def fetch(url, headers={}):
@@ -56,6 +48,16 @@ def griddb(name, kind):
     size = "?dimensions=600x900" if kind == "cover" else ""
     art = found and json.loads(fetch(f"{api}/{path}/game/{found[0]['id']}{size}", auth) or "{}").get("data")
     return fetch(art[0]["url"]) if art else None
+
+
+def listed(appid, kind):
+    try:
+        assets = items([appid], CC, 24 * 30).get(appid, {}).get("assets", {})
+    except (OSError, ValueError, KeyError):
+        return None
+    part = dict(hero="library_hero", logo="library_logo", cover="library_capsule")[kind]
+    name = assets.get(part + "_2x") or assets.get(part)
+    return fetch(f"{CDN.removesuffix('/steam/apps')}/{assets['asset_url_format'].replace('${FILENAME}', name)}") if name and assets.get("asset_url_format") else None
 
 
 def local(appid, kind):
@@ -101,7 +103,7 @@ def collect(game, appid, wanted=WANTED):
             data = data or next((d for n in names[:1] if appid and (d := fetch(f"{CDN}/{appid}/{n}"))), None)
             if not data and appid and (hit := local(appid, kind)):
                 data = hit.read_bytes()
-            data = data or next((d for n in names[1:] if appid and (d := fetch(f"{CDN}/{appid}/{n}"))), None) or griddb(game["name"], kind)
+            data = data or next((d for n in names[1:] if appid and (d := fetch(f"{CDN}/{appid}/{n}"))), None) or appid and listed(appid, kind) or griddb(game["name"], kind)
             if not data:
                 continue
             file.write_bytes(crop(data) if kind == "logo" else data)
@@ -114,20 +116,23 @@ def collect(game, appid, wanted=WANTED):
 def save(gid, entry):
     with open(ART / ".lock", "w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        temporary = INDEX.with_suffix(".tmp")
-        temporary.write_text(json.dumps(read(INDEX, {}) | {gid: entry}, indent=1))
-        temporary.replace(INDEX)
+        write(INDEX, read(INDEX, {}) | {gid: entry})
 
 
 ART.mkdir(parents=True, exist_ok=True)
-if sys.argv[1:2] == ["--covers"]:
+if sys.argv[1:2] in (["--covers"], ["--scene"]):
     known = [read(DATA / f"{n}.json", {}) for n in ("deals", "picks", "owned")]
     games = [g for k in known for g in [*k.get("games", []), *k.get("singles", []), *k.get("waiting", []), *sum((b["games"] for b in k.get("bundles", [])), [])]]
-    for appid in map(int, sys.argv[2:]):
-        game = next((g for g in games if g["appid"] == appid), None)
-        if game and f"steam-{appid}" not in read(INDEX, {}):
-            game |= dict(id=f"steam-{appid}")
-            save(game["id"], dict(key=[game["name"], appid]) | collect(game, appid, dict(cover=WANTED["cover"])))
+    scene = sys.argv[1] == "--scene"
+    for appid in map(int, sys.argv[2:3] if scene else sys.argv[2:]):
+        game = next((g for g in games if g["appid"] == appid), dict(name=sys.argv[3]) if scene else None)
+        gid = f"steam-{appid}"
+        old = read(INDEX, {}).get(gid, {})
+        kinds = {k: WANTED[k] for k in ("cover", "hero") if k in old or k == "cover" or scene}
+        if game and not kinds.keys() <= old.keys():
+            found = collect(game | dict(id=gid), appid, kinds)
+            if found.keys() - old.keys():
+                save(gid, dict(key=[game["name"], appid]) | old | found)
     sys.exit()
 index, override = read(INDEX, {}), read(CONF / "art.json", {})
 for path in sorted((DATA / "games.d").glob("*.json")):

@@ -1,0 +1,78 @@
+#!/usr/bin/env python3
+import io, json, re, struct, subprocess, sys, time
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "store"))
+from steamdata import CC, DATA, items, manifests, read, steam_root
+
+USERS = steam_root() / "userdata"
+SHOTS = {p for p in USERS.glob("*/760/remote/*/screenshots/*") if p.suffix.lower() in (".jpg", ".png") and p.is_file()}
+
+
+def thumb(path):
+    return path.parent / "thumbnails" / path.name
+
+
+def names(apps):
+    known = {str(g["appid"]): g["name"] for g in read(DATA / "owned.json", {}).get("games", [])}
+    known |= {str(a): m["name"] for a, m in manifests().items() if m.get("name")}
+    for file in USERS.glob("*/config/shortcuts.vdf"):
+        for app, name in re.findall(rb"(?is)\x02appid\0(.{4})\x01appname\0(.*?)\0", file.read_bytes()):
+            known[str(struct.unpack("<I", app)[0] << 32 | 0x2000000)] = re.sub(r"(-Win64-Shipping)?\.exe$", "", name.decode(errors="replace"), flags=re.I)
+    lost = [int(a) for a in apps - set(known) if int(a) < 2**31]
+    try:
+        known |= {str(a): i["name"] for a, i in items(lost, CC, 24 * 30).items()} if lost else {}
+    except (OSError, ValueError, KeyError):
+        pass
+    return known
+
+
+def taken(path):
+    try:
+        return time.mktime(time.strptime(path.name[:14], "%Y%m%d%H%M%S"))
+    except ValueError:
+        return path.stat().st_mtime
+
+
+def listing():
+    known, groups = names({p.parts[-3] for p in SHOTS}), {}
+    for when, path in sorted(((taken(p), p) for p in SHOTS), reverse=True):
+        app = path.parts[-3]
+        small = thumb(path) if thumb(path).exists() else path
+        groups.setdefault(app, []).append(dict(app=app, name=known.get(app, "Other game"), path=str(path), thumb=str(small), time=int(when)))
+    print(json.dumps([s for group in groups.values() for s in group]))
+
+
+def copy(path):
+    data, kind = path.read_bytes(), "image/png" if path.suffix.lower() == ".png" else "image/jpeg"
+    try:
+        from PIL import Image
+        out = io.BytesIO()
+        Image.open(path).save(out, "PNG", compress_level=1)
+        data, kind = out.getvalue(), "image/png"
+    except ImportError:
+        pass
+    subprocess.run(["wl-copy", "-t", kind], input=data, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def show(path):
+    ask = ["gdbus", "call", "--session", "--dest", "org.freedesktop.FileManager1", "--object-path", "/org/freedesktop/FileManager1",
+           "--method", "org.freedesktop.FileManager1.ShowItems", json.dumps([path.as_uri()]), ""]
+    if subprocess.run(ask, capture_output=True).returncode:
+        subprocess.run(["xdg-open", str(path.parent)], check=True)
+
+
+def trash(path):
+    subprocess.run(["gio", "trash", *(str(p) for p in (path, thumb(path)) if p.exists())], check=True)
+
+
+if sys.argv[1:] == ["list"]:
+    listing()
+elif len(sys.argv) == 3 and sys.argv[1] in ("copy", "show", "trash"):
+    if Path(sys.argv[2]) not in SHOTS:
+        sys.exit("not a Steam screenshot")
+    try:
+        dict(copy=copy, show=show, trash=trash)[sys.argv[1]](Path(sys.argv[2]))
+    except (OSError, subprocess.CalledProcessError) as problem:
+        sys.exit(str(problem))
+else:
+    sys.exit("usage: arcade-shots list | copy|show|trash <file>")

@@ -11,17 +11,27 @@ Item {
     property real bump: 0
     readonly property bool launching: Service.busy
     readonly property var chosen: launching ? Games.find(Service.game) : view === "shelf" ? library.mine : Games.row[sel] ?? null
+    property string over: ""
+    property string topic: "options"
+    property bool sure: false
+    readonly property var shot: library.shots.game
+    readonly property var kept: Settings.still && Settings.wallpaper ? { id: "wall:" + Settings.wallpaper, wall: Settings.wallpaper } : null
+    readonly property var paper: launching ? null : over === "wall" && browsed?.wall ? browsed : kept
+    readonly property var aimed: launching ? null : over === "wall" ? picker.game : view === "shelf" && library.game?.id ? library.game : null
+    onAimedChanged: if (aimed && aimed.id !== browsed?.id) settled.restart(); else settled.stop()
+    onBrowsedChanged: if (browsed && !browsed.wall && !paper) Store.scene(browsed)
+    Timer { id: settled; interval: 220; onTriggered: root.browsed = root.aimed }
+    ColorQuantizer { id: paint; source: Games.file(root.paper?.wall); depth: 0; rescaleSize: 32 }
     readonly property var shown: launching ? chosen : view === "shelf" ? browsed : Games.find(stay) ?? Games.row[Math.min(sel, Games.row.length - 1)] ?? null
     readonly property int slot: shown ? Games.row.findIndex(g => g.id === shown.id) : -1
     property var browsed: null
     property var card: null
-    readonly property var tint: Games.look(view === "shelf" && !launching && library.room > 0 && library.game?.appid ? library.game : shown).tint
+    readonly property var tint: paper && paint.colors.length ? [Math.max(0, paint.colors[0].hsvHue), paint.colors[0].hsvSaturation] : Games.look(shown).tint
     readonly property bool more: Games.all.length > 0 || Store.idle.length > 0
     readonly property bool quiet: view === "home" && !launching
     property color glow: Theme.dusk(tint, 0.13)
     Behavior on glow { ColorAnimation { duration: Theme.smooth * 1.3; easing.type: Easing.OutQuad } }
     onSlotChanged: if (slot >= 0) art.aim = slot
-    Timer { interval: 130; running: root.view === "shelf" && library.mine && root.browsed !== library.mine; onTriggered: root.browsed = library.mine }
     Timer { id: rebound; interval: 70; onTriggered: root.bump = 0 }
 
     Glide { id: spot; aim: root.sel + root.bump; pull: 190; damp: 0.86 }
@@ -29,24 +39,47 @@ Item {
     Glide { id: art; pull: 52 }
     Glide { id: depth; aim: root.view === "shelf" && !root.launching ? 1 : 0; pull: 120 }
     Glide { id: away; aim: root.launching ? 1 : 0; pull: 42 }
+    Glide { id: pick; aim: root.over === "wall" ? 1 : 0; pull: 120 }
+    Glide { id: look; aim: root.over === "shot" ? 1 : 0; pull: 150 }
+    readonly property real deep: Math.min(1, Math.max(depth.value, pick.value))
     Glide { id: side; aim: root.sheet && !root.launching ? 1 : 0; pull: 170 }
     Glide { id: dawn; aim: Service.up ? 1 : 0; pull: 16 }
     Glide { id: rise; aim: Service.up && !Service.waiting ? 1 : 0; pull: 34 }
-    readonly property real home: rise.value * Math.pow(1 - Math.min(1, depth.value), 2) * Math.pow(1 - Math.min(1, away.value), 2)
+    readonly property real home: rise.value * Math.pow(1 - deep, 2) * Math.pow(1 - Math.min(1, away.value), 2)
 
     readonly property var place: ({ room: library.room, heads: library.heads, browsing: library.browsing, query: library.query, game: library.game?.name, card: card?.name, notes: cardNotes, rows: panel.rows.map(x => x.label), jobs: Store.jobs, tint: tint })
     function type(key) { library.type(key) }
-    function play() {
-        if (!chosen || Service.busy) return
-        const at = Games.row.findIndex(g => g.id === chosen.id), id = chosen.id
+    function play(id = chosen?.id) {
+        if (!id || Service.busy) return
+        const at = Games.row.findIndex(g => g.id === id)
         if (at >= 0) sel = at
         Sound.play("launch")
         Service.play(id)
     }
-    function go(where) { Sound.play(where === "home" ? "back" : "select"); if (where === "shelf") browsed = library.mine; view = where }
+    function go(where) { Sound.play(where === "home" ? "back" : "select"); if (where === "shelf") browsed = library.game; view = where }
     readonly property var job: card ? Store.jobs[card.appid] : null
     readonly property var facts: card ? Store.checks[card.appid] : null
+    function show(what) { sure = false; topic = what; Sound.play("select"); sheet = true }
+    function choose() {
+        sheet = false
+        Shots.browse()
+        picker.index = Math.max(0, picker.entries.findIndex(e => e.wall === Settings.wallpaper))
+        over = "wall"
+    }
+    function leave() { over = ""; browsed = view === "shelf" ? library.game : null }
+    readonly property var shotRows: sure ? [
+        { label: "Keep", press: () => sheet = false },
+        { label: "Move to trash", press: () => { sheet = false; Shots.run("trash", shot.path) } }
+    ] : [
+        { label: "Copy", press: () => { sheet = false; Shots.run("copy", shot.path) } },
+        { label: "Use as background", press: () => { sheet = false; Settings.paper(shot.path, true); leave() } },
+        { label: "Show in folder", press: () => { sheet = false; Shots.run("show", shot.path) } },
+        { label: "Delete", press: () => { panel.index = 0; sure = true } },
+        { label: "Close", press: () => sheet = false }
+    ]
     readonly property var optionRows: [
+        { label: "Background", choice: Settings.still ? "Wallpaper" : "Selected game", turn: () => Settings.wallpaper ? Settings.still = !Settings.still : choose() },
+        { label: "Choose wallpaper", press: choose },
         { label: "Music", level: Settings.music, turn: d => Settings.music = d },
         { label: "Sounds", level: Settings.sounds, turn: d => Settings.sounds = d },
         { label: "Sound style", choice: Sound.styles[Settings.style], turn: d => Settings.style = (Settings.style + d + Sound.styles.length) % Sound.styles.length },
@@ -55,18 +88,36 @@ Item {
         ...(chosen ? [{ label: "Finished this game", on: Settings.finished.includes(chosen.id), press: () => Settings.finish(chosen.id) }] : []),
         { label: "Back to work", press: () => Service.send("toggle") }
     ]
+    readonly property bool ready: !!card && !!Games.find(card.id)
     readonly property bool going: !!job && job.state !== "failed"
     readonly property var cardRows: [
-        ...(going ? [{ label: "Show Steam", press: () => Service.send("steam") }] : facts?.state === "failed" ? [] : [{ label: "Install", press: () => Store.install(card.appid) }]),
-        { label: "See it in Steam", press: () => Service.send("store " + card.appid) },
-        { label: going ? "Close" : "Not now", press: () => sheet = false }
+        ready ? { label: "Play", press: () => play(card.id) }
+            : going ? { label: "Show Steam", press: () => Service.send("steam") }
+            : facts?.state === "failed" ? { label: "Check again", press: () => Store.check(card.appid) }
+            : { label: "Install", press: () => Store.install(card.appid) },
+        ...(ready || going ? [] : [{ label: "See it in Steam", press: () => Service.send("store " + card.appid) }]),
+        { label: "Close", press: () => sheet = false }
     ]
-    readonly property var cardNotes: !card ? [] : [
-        ...(job ? [Store.progress(card.appid) + (job.state === "waiting" ? ". Steam asks before it downloads anything." : "")] : []),
-        !facts ? "Checking the size" : facts.state === "failed" ? "Can't install this yet: it " + facts.reason + "." : (facts.need_gb ? "About " + facts.need_gb + " GB" : "Size not listed") + ", with " + facts.free_gb + " GB free",
-        ...(facts?.runs ? [Store.runs(facts)] : []),
-        ...(card.reason ? [card.reason] : [])
-    ]
+    readonly property var cardNotes: !card ? [] : ready ? ["Ready to play"] : going ? [Store.progress(card.appid)] : [
+        Store.progress(card.appid),
+        Store.checking ? "Checking the size" : facts?.state === "failed" ? Store.cap(facts.reason)
+            : facts?.free_gb !== undefined ? (facts.need_gb ? "About " + facts.need_gb + " GB" : "Size not listed") + ", " + facts.free_gb + " GB free" : "",
+        Store.runs(facts?.runs ? facts : card),
+        card.reason
+    ].filter(n => n)
+    function answer(said) {
+        if (said === "home") go("home")
+        else if (said === "play") play()
+        else if (said === "page") { Sound.play("select"); Service.send("store " + library.game.appid) }
+        else if (said === "card") { card = library.game; Store.check(card.appid); show("game") }
+        else if (said === "shot") { Sound.play("select"); over = "shot" }
+        else Sound.play(said)
+    }
+    readonly property var hints: launching ? [...(slow.shown ? [["steam", "Show Steam"]] : []), ["back", "Back to work"]]
+        : over ? [["go", over === "wall" ? "Use this" : "Actions"], ["back", "Back"]]
+        : view === "shelf" ? [...(library.game || library.heads ? [["go", library.deed]] : []), ...(library.room === 1 ? [["search", "Search"]] : []),
+            ["next", library.names[(library.room + 1) % library.names.length]], ["options", "Options"], ["back", "Back"]]
+        : [...(chosen ? more ? [["library", "Library"]] : [] : more ? [["go", "Open library"]] : []), ["options", "Options"], ["back", "Back to work"]]
     function act(what) {
         if (!Service.awake) return
         if (launching) {
@@ -76,17 +127,15 @@ Item {
         }
         if (Service.phase === "failed") Service.phase = "idle"
         stay = ""
-        if (what === "options") { Sound.play(sheet ? "back" : "select"); if (!sheet) card = null; sheet = !sheet; return }
-        if (sheet) { if (what === "back") { Sound.play("back"); sheet = false } else panel.act(what); return }
-        if (view === "shelf") {
-            const said = library.act(what)
-            if (said === "home") go("home")
-            else if (said === "play") play()
-            else if (said === "page") { Sound.play("select"); Service.send("store " + library.game.appid) }
-            else if (said === "card") { card = library.game; Store.check(card.appid); Sound.play("select"); sheet = true }
-            else Sound.play(said)
-            return
+        if (sheet) { if (what === "back" || what === "options") { Sound.play("back"); sheet = false } else panel.act(what); return }
+        if (over) {
+            if (what === "back") { Sound.play("back"); return leave() }
+            if (what === "go" && over === "wall") { if (picker.game) Settings.paper(picker.game.wall, true); Sound.play("select"); return leave() }
+            if (what === "go" || what === "options" && over === "shot") return show("shot")
+            return Sound.play((over === "wall" ? picker.move(what) : what === "left" || what === "right" ? library.shots.step(what === "left" ? -1 : 1) : false) ? "move" : "edge")
         }
+        if (what === "options") return show("options")
+        if (view === "shelf") return answer(library.act(what))
         const last = Games.row.length - (more ? 0 : 1)
         if (what === "back") Service.send("toggle")
         else if (what === "library") { library.enter(Math.max(0, Math.min(sel, Games.all.length - 1))); go("shelf") }
@@ -104,8 +153,9 @@ Item {
         stay = ""
         view = "home"
         sheet = false
+        over = ""
         library.enter(0)
-        for (const g of [spot, words, art, depth, away, side]) g.settle()
+        for (const g of [spot, words, art, pick, look, depth, away, side]) g.settle()
         if (unlocked) dawn.settle()
         else { dawn.from(0); hero.restart(); Sound.play("open") }
         rise.from(0)
@@ -130,7 +180,7 @@ Item {
     Connections {
         target: Service
         function onPhaseChanged() {
-            if (Service.busy) { root.sheet = false; return }
+            if (Service.busy) { root.sheet = false; root.over = ""; return }
             root.mark = Service.game
             root.sel = Math.max(0, Games.row.findIndex(g => g.id === root.mark))
             root.mark = Service.game
@@ -160,7 +210,7 @@ Item {
     Rectangle { anchors.fill: parent; color: root.glow }
     Item {
         anchors.fill: parent
-        Hero { id: hero; anchors.fill: parent; at: art.value; guest: root.slot < 0 ? root.shown : null; moving: Service.awake; push: away.value }
+        Hero { id: hero; anchors.fill: parent; at: art.value; guest: root.paper ?? (root.slot < 0 || root.view === "shelf" ? root.shown : null); moving: Service.awake; push: away.value }
         Rectangle {
             y: 400
             width: parent.width
@@ -194,7 +244,7 @@ Item {
         Rectangle {
             anchors.fill: parent
             color: root.glow
-            opacity: 1 - Math.min(1, dawn.value) * (1 - Math.max(depth.value * 0.86, away.value * 0.5, side.value * 0.4))
+            opacity: 1 - Math.min(1, dawn.value) * (1 - Math.max(depth.value * 0.86 * (1 - pick.value), pick.value * 0.5, away.value * 0.5, side.value * 0.4, root.paper ? 0.5 * (paint.colors[0]?.hsvValue ?? 0.5) : 0))
         }
     }
 
@@ -204,7 +254,7 @@ Item {
         x: (Theme.margin + 90 * (1 - near) * (1 - away.value)) * (1 - away.value) + (root.width - width) / 2 * away.value
         y: (528 - height) * (1 - away.value) + ((root.height - height) / 2 - 40) * away.value
         scale: 1 + 0.15 * away.value
-        opacity: Math.min(1, dawn.value) * Math.max(0, near) * (1 - Theme.soften(depth.value * 2))
+        opacity: Math.min(1, dawn.value) * Math.max(0, near) * (1 - Theme.soften(root.deep * 2))
         visible: opacity > 0.002
     }
     Repeater {
@@ -282,11 +332,54 @@ Item {
     Library {
         id: library
         anchors.fill: parent
-        depth: depth.value
+        depth: depth.value * (1 - pick.value)
         warm: Service.up && dawn.value < 0.7
-        open: root.view === "shelf" && !root.launching
-        onUsed: root.act("go")
+        open: root.view === "shelf" && !root.launching && !root.over
+        veil: Math.min(1, side.value)
+        onUsed: if (Service.awake && !root.sheet) root.answer(library.pick())
     }
+    Item {
+        anchors.fill: parent
+        enabled: root.over === "wall"
+        opacity: Theme.soften(pick.value)
+        visible: opacity > 0.002
+        Heading { title: "Background"; note: picker.game?.name ?? "" }
+        Gallery {
+            id: picker
+            anchors.fill: parent
+            entries: Object.entries(Games.art).filter(([id, a]) => a.hero && (Games.find(id) || Store.owned.some(g => g.id === id)))
+                .map(([id, a]) => ({ id: "wall:" + a.hero, wall: a.hero, thumb: a.hero, name: a.key[0], group: "Your games" })).sort((a, b) => a.name.localeCompare(b.name)).concat(Shots.pictures)
+            open: root.over === "wall"
+            onUsed: root.act("go")
+        }
+    }
+    Item {
+        anchors.fill: parent
+        enabled: root.over === "shot"
+        opacity: Math.min(1, look.value)
+        visible: opacity > 0.002
+        Rectangle { anchors.fill: parent; color: "black" }
+        MouseArea { anchors.fill: parent; onClicked: e => root.act(e.x < width / 2 ? "left" : "right"); onWheel: e => root.act(e.angleDelta.y > 0 ? "left" : "right") }
+        Image { anchors.fill: parent; source: Games.file(root.shot?.thumb); fillMode: Image.PreserveAspectFit; asynchronous: true; visible: full.status !== Image.Ready }
+        Image { id: full; anchors.fill: parent; source: look.value > 0 ? Games.file(root.shot?.path) : ""; sourceSize.height: 1080; fillMode: Image.PreserveAspectFit; asynchronous: true }
+        Rectangle {
+            y: parent.height - height
+            width: parent.width
+            height: 200
+            gradient: Gradient {
+                GradientStop { position: 0; color: "transparent" }
+                GradientStop { position: 1; color: "#D9000000" }
+            }
+        }
+        Text {
+            x: Theme.margin
+            anchors { bottom: parent.bottom; bottomMargin: 46 }
+            text: Shots.said || (root.shot?.name ?? "")
+            color: Theme.text
+            font { family: Theme.face; weight: Font.Medium; variableAxes: Theme.weigh(Font.Medium); pixelSize: 23 }
+        }
+    }
+    Connections { target: Shots; function onAllChanged() { if (root.over === "shot" && !Shots.all.length) root.leave() } }
 
     Column {
         anchors.horizontalCenter: parent.horizontalCenter
@@ -333,19 +426,16 @@ Item {
         anchors { right: parent.right; rightMargin: Theme.margin; bottom: parent.bottom; bottomMargin: 40 }
         spacing: 40
         opacity: rise.value * (1 - side.value)
-        Hint { visible: root.launching && slow.shown; action: "steam"; label: "Show Steam"; onUsed: root.act("steam") }
-        Hint { visible: !root.launching && (root.view === "shelf" && (!!library.game || library.heads) || root.quiet && !root.chosen && root.more); action: "go"; label: root.view === "shelf" ? library.deed : "Open library"; onUsed: root.act("go") }
-        Hint { visible: root.quiet && root.more && !!root.chosen; action: "library"; label: "Library"; onUsed: root.act("library") }
-        Hint { visible: root.view === "shelf" && !root.launching && library.room === 1; action: "search"; label: "Search"; onUsed: root.act("search") }
-        Hint { visible: root.view === "shelf" && !root.launching; action: "next"; label: library.names[(library.room + 1) % 3]; onUsed: { library.room = (library.room + 1) % 3; Sound.play("move") } }
-        Hint { visible: !root.launching; action: "options"; label: "Options"; onUsed: root.act("options") }
-        Hint { action: "back"; label: root.view === "shelf" && !root.launching ? "Back" : "Back to work"; onUsed: root.act("back") }
+        Repeater {
+            model: root.hints
+            Hint { required property var modelData; action: modelData[0]; label: modelData[1]; onUsed: root.act(action) }
+        }
     }
     Text {
         anchors { right: parent.right; rightMargin: Theme.margin; top: parent.top; topMargin: 72 }
         text: Qt.formatTime(clock.date, "h:mm ap")
         color: Theme.text
-        opacity: 0.92 * Math.min(1, dawn.value) * (1 - away.value) * (1 - side.value)
+        opacity: 0.92 * Math.min(1, dawn.value) * (1 - away.value) * (1 - side.value) * (1 - Math.min(1, look.value))
         font { family: Theme.face; weight: Font.DemiBold; variableAxes: Theme.weigh(Font.DemiBold); pixelSize: 28; features: ({ "tnum": 1 }) }
         SystemClock { id: clock; enabled: Service.awake; precision: SystemClock.Minutes }
     }
@@ -361,18 +451,19 @@ Item {
         }
         Text {
             anchors.horizontalCenter: parent.horizontalCenter
-            text: "Install one in Steam and it will show up the next time you open this."
+            text: "Install one in Steam"
             color: Theme.soft
             font { family: Theme.face; weight: Font.Medium; variableAxes: Theme.weigh(Font.Medium); pixelSize: 24 }
         }
     }
+    MouseArea { anchors.fill: parent; enabled: panel.open; hoverEnabled: true; onClicked: root.act("back"); onWheel: {} }
     Sheet {
         id: panel
         open: root.sheet && !root.launching
         slide: side.value
-        title: root.card ? root.card.name : "Options"
-        notes: root.cardNotes
-        rows: root.card ? root.cardRows : root.optionRows
+        title: root.topic === "game" ? root.card?.name ?? "" : root.topic === "shot" ? root.sure ? "Delete this screenshot?" : root.shot?.name ?? "" : "Options"
+        notes: root.topic === "game" ? root.cardNotes : []
+        rows: root.topic === "game" ? root.cardRows : root.topic === "shot" ? root.shotRows : root.optionRows
         tint: root.tint
         onClose: root.act("back")
     }

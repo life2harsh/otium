@@ -10,20 +10,21 @@ Singleton {
     readonly property string bin: Quickshell.env("ARCADE_BIN") ?? Quickshell.shellDir + "/../bin"
     readonly property bool preview: !!Quickshell.env("ARCADE_PREVIEW")
     readonly property bool live: !preview || !!Quickshell.env("ARCADE_LIVE")
-    readonly property string title: name.text().trim() || "Game mode"
     property alias music: saved.music
     property alias sounds: saved.sounds
     property alias muted: saved.muted
     property alias style: saved.style
     property alias calm: saved.calm
     property alias finished: done.ids
+    property alias wallpaper: saved.wallpaper
+    property alias still: saved.still
 
+    function paper(path, on) { wallpaper = path; still = on; save() }
     function save() { file.writeAdapter() }
     function finish(id) {
         done.ids = done.ids.includes(id) ? done.ids.filter(x => x !== id) : done.ids.concat(id)
         doneFile.writeAdapter()
     }
-    FileView { id: name; path: Quickshell.shellDir + "/../NAME"; blockLoading: true; printErrors: false }
     FileView {
         id: file
         path: conf + "/ui.json"
@@ -36,6 +37,8 @@ Singleton {
             property bool muted: false
             property int style: 0
             property bool calm: false
+            property string wallpaper: ""
+            property bool still: false
         }
     }
     FileView {
