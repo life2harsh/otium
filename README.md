@@ -31,6 +31,7 @@ Press F7. To use another key, change it in `~/.config/niri/cfg/arcade.kdl`.
 - **F7** enters and leaves. A running game stays alive when you leave, and F7 returns to it.
 - Home shows what you play, and anything that is downloading. Steam steps aside by itself once a download starts.
 - **Library** has four rooms: Installed, Not installed, Deals and Screenshots. Controls are in `ui/README.md`.
+- Options has Uninstall for the selected game. Steam asks you to confirm; games set up by `arcade-setup` go to the trash and keep their saves. Running or downloading games, and folders Arcade did not make, are refused.
 - Install hands the game to Steam, and Deals open the game's Steam page. Close Steam's window, or press F7 twice, to come back.
 - While a game starts, **S** brings the Steam window here, for dialogs that need an answer.
 - `arcade-setup "<archive or request>"` sets up a downloaded game. New archives in Downloads also raise a "Set up" pop-up.
@@ -59,6 +60,7 @@ Game mode never opens behind the lock. niri itself reports the lock to logind (`
 | `bin/arcade-sync` | Steam library and covers into `~/.local/share/arcade/games.d` |
 | `bin/arcade-watch` | Notices new games, run by `arcade-watch.path`. `--init` marks today's downloads as seen, `--unit` prints the path unit |
 | `bin/arcade-owned`, `arcade-install`, `arcade-deals` | Uninstalled games, installs and deals; see `store/README.md` |
+| `bin/arcade-remove` | Uninstalls a game: Steam games through Steam, others to the trash |
 | `bin/arcade-shots` | Lists Steam screenshots; copies, shows or trashes one |
 | `bin/arcade-setup`, `setup/arcade-step` | Setup agent and the only actions it has. Its instructions: `setup/RECIPE.md`, `setup/LESSONS.md` |
 | `bin/arcade-sandbox` | Hides the home folder, session bus and network from games it sets up |
