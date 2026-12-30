@@ -2,9 +2,12 @@
 import re, sys, time
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "store"))
-from steamdata import CC, DATA, cover, items, licences, manifests, played, write
+from steamdata import CC, DATA, cover, items, licences, manifests, played, steam_root, write
 
 NOT_GAMES = re.compile(r"Dedicated Server|\bEditor\b|\bUGC\b|Public Test|\bSDK\b", re.I)
+if not any(steam_root().glob("userdata/*/config/localconfig.vdf")):
+    write(DATA / "owned.json", dict(updated=int(time.time()), games=[], reason="Sign in to Steam to see your games"))
+    sys.exit()
 apps, times, local = licences(), played(), manifests()
 info = items(apps, CC, hours=24 * 30)
 me = max((m["LastOwner"] for m in local.values()), key=[m["LastOwner"] for m in local.values()].count, default=None)

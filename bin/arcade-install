@@ -2,7 +2,7 @@
 import json, os, re, shutil, subprocess, sys, time
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "store"))
-from steamdata import CC, DATA, STEAM, items, manifests, read, requirement, runs
+from steamdata import CC, DATA, items, libraries, manifests, read, requirement, runs, steam_command
 
 
 def say(state, **more):
@@ -27,12 +27,12 @@ def progress(app):
 
 
 def steam_up():
-    return not subprocess.run(["pgrep", "-f", "steamrt64/steam "], capture_output=True).returncode
+    return not subprocess.run(["pgrep", "-u", str(os.getuid()), "-x", "steam"], capture_output=True).returncode
 
 
 def open_steam(url):
     env = [f"--setenv={k}={os.environ[k]}" for k in ("WAYLAND_DISPLAY", "DISPLAY", "PATH") if k in os.environ]
-    subprocess.run(["systemd-run", "--user", "--collect", "-q", *env, "steam", *([] if steam_up() else ["-silent"]), url])
+    subprocess.run(["systemd-run", "--user", "--collect", "-q", *env, *steam_command(), *([] if steam_up() else ["-silent"]), url])
 
 
 flags = {a for a in sys.argv[1:] if a.startswith("--")}
@@ -53,15 +53,15 @@ if "--status" in flags or state == "installed":
 if "--watch" not in flags:
     try:
         need = need_gb(app)
-        label, why = runs(app, items([app], CC, 24 * 30).get(app, {}), 24 * 30) if "--check" in flags else (None, None)
+        verdict = runs(app, items([app], CC, 24 * 30).get(app, {}), 24 * 30) if "--check" in flags else {}
     except (OSError, ValueError, KeyError):
-        need, label, why = None, None, None
-    free = shutil.disk_usage(STEAM).free / 2**30
-    more = dict(need_gb=need and round(need, 1), free_gb=round(free), runs=label, runs_why=why)
+        need, verdict = None, {}
+    free, folder = max(((shutil.disk_usage(p).free / 2**30, str(p)) for p in libraries()), default=(0, None))
+    more = dict(need_gb=need and round(need, 1), free_gb=round(free), folder=folder, **verdict)
+    if not folder:
+        sys.exit(say("failed", reason="needs Steam, which isn't set up here", **more) and 1)
     if free < (need or 10) + 10:
-        size = f"{need:.3g}" if need else "about 10"
-        say("failed", reason=f"needs {size} GB plus 10 GB spare, and {free:.0f} GB is free", **more)
-        sys.exit(1)
+        sys.exit(say("failed", reason=f"needs {(need or 10) + 10:.0f} GB free, you have {free:.0f} GB", **more) and 1)
     if "--check" in flags:
         say("ok", **more)
         sys.exit()
@@ -75,5 +75,5 @@ while True:
     if now[0] == "installed":
         break
     if now[0] == "waiting" and time.time() - started > (10 if "--watch" in flags else 600):
-        sys.exit(say("failed", reason="it wasn't confirmed in Steam") and 1)
+        sys.exit(say("failed", reason="not confirmed in Steam") and 1)
     time.sleep(3)

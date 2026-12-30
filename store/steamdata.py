@@ -1,8 +1,7 @@
-import json, os, re, struct, time, zlib, urllib.parse, urllib.request
+import functools, json, os, re, struct, subprocess, time, zlib
 from pathlib import Path
 
 H = Path.home()
-STEAM = H / ".local/share/Steam"
 DATA = Path(os.environ.get("ARCADE_DATA", H / ".local/share/arcade"))
 CONF = Path(os.environ.get("ARCADE_CONF", H / ".config/arcade"))
 CACHE = H / ".cache/arcade-store"
@@ -11,6 +10,11 @@ STORE = "https://store.steampowered.com/"
 HEAVY = [(r"RTX|RX\s?[5-9]\d{3}|\bArc\b|GTX\s?(9[6-9]0|10[6-8]0|16\d0)|RX\s?[45][6-9]0|R9", 3),
          (r"GTX\s?(6[5-9]0|7[5-9]0|950|1050)|RX\s?[45]50|HD\s?7[89]\d0|R7", 2),
          (r"GTX?S?\s?(\d{3})\b|GeForce|Radeon|Intel|HD\s?\d{4}|Direct\s?X|Shader|OpenGL|\d+\s?MB|integrated", 1)]
+POWER = [(r"Iris.?Xe|Intel Arc Graphics|Radeon (6[68]0M|7[468]0M|8[4-9]0M)|VanGogh", 2),
+         (r"HD Graphics|Iris|Vega (Mobile )?Series", 1), (r"RTX [2-9]\d{3}|RX\s?[5-9]\d{3}|Arc [AB][57]\d0", 4),
+         (HEAVY[0][0], 3), (HEAVY[1][0], 2)]
+VERDICTS = dict(measured="Runs well", likely="Runs well", uncertain="Might run", heavy="Too heavy", unsupported="Might not work")
+START_LIMIT = 600
 
 
 def read(path, default):
@@ -21,6 +25,36 @@ def read(path, default):
 
 
 CC = read(CONF / "deals.json", {}).get("country", "IN")
+MACHINE = read(CONF / "machine.json", {})
+
+
+def steam_root():
+    spots = [H / p for p in (".local/share/Steam", ".steam/root", ".steam/debian-installation",
+                             ".var/app/com.valvesoftware.Steam/.local/share/Steam", "snap/steam/common/.local/share/Steam")]
+    if MACHINE.get("steam"):
+        return Path(MACHINE["steam"]).expanduser()
+    return next((p for p in spots if (p / "steamapps").is_dir()), spots[0])
+
+
+def steam_command():
+    root = str(steam_root())
+    if "/com.valvesoftware.Steam/" in root:
+        return ["flatpak", "run", "com.valvesoftware.Steam"]
+    return ["snap", "run", "steam"] if "/snap/steam/" in root else ["steam"]
+
+
+def libraries():
+    listed = steam_root() / "steamapps/libraryfolders.vdf"
+    paths = re.findall(r'"path"\s+"([^"]+)"', listed.read_text()) if listed.exists() else []
+    return sorted({Path(p).resolve() for p in [steam_root(), *paths] if Path(p, "steamapps").is_dir()})
+
+
+def downloads():
+    try:
+        named = subprocess.run(["xdg-user-dir", "DOWNLOAD"], capture_output=True, text=True).stdout.strip()
+    except OSError:
+        named = ""
+    return Path(named) if named and Path(named) != H else H / "Downloads"
 
 
 def write(path, data):
@@ -31,6 +65,7 @@ def write(path, data):
 
 
 def fetch(url, hours=20, pause=1.5, **params):
+    import urllib.parse, urllib.request
     url += "?" + urllib.parse.urlencode(params)
     path = CACHE / (re.sub(r"\W+", "_", url)[-60:] + f"_{zlib.crc32(url.encode()):x}.json")
     if path.exists() and time.time() - path.stat().st_mtime < hours * 3600:
@@ -77,10 +112,27 @@ def requirement(app, hours=24 * 7):
     return text, data.get("price_overview") or {}
 
 
+@functools.cache
+def machine():
+    ram = MACHINE.get("ram_gb") or -(-os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE") // 2**31) * 2
+    try:
+        cards = subprocess.run(["lspci", "-d", "::03xx"], capture_output=True, text=True).stdout.splitlines()
+    except OSError:
+        cards = []
+    powers = [next((n for p, n in POWER if re.search(p, card)), None) for card in cards]
+    best = max((p for p in powers if p), default=None)
+    return ram, MACHINE.get("gpu") or (best if None not in powers or best and best > 2 else None)
+
+
 def runs(app, item, hours=24 * 7):
+    label, detail = judge(app, item, hours)
+    return dict(runs=label, verdict=VERDICTS[label], detail=detail)
+
+
+def judge(app, item, hours):
     measured = speeds()
     if app in measured:
-        return ("measured" if measured[app] >= 30 else "heavy"), f"{measured[app]:.0f} FPS average on this laptop"
+        return ("measured" if measured[app] >= 30 else "heavy"), f"{measured[app]:.0f} FPS average"
     platform = item.get("platforms", {})
     deck, native = platform.get("steam_deck_compat_category", 0), platform.get("steamos_linux")
     text, _ = requirement(app, hours)
@@ -88,20 +140,23 @@ def runs(app, item, hours=24 * 7):
     card = re.search(r"(?:Graphics|Video)[^:]*:(.*?)(?:DirectX\s*:|Network\s*:|Storage\s*:|Hard D\w+\s*:|Sound|Additional|$)", text, re.I | re.S)
     levels = [n for p, n in HEAVY if card and re.search(p, card[1], re.I)]
     level = 1 if card and re.search(r"Iris|Intel U?HD", card[1], re.I) else max(levels, default=0)
-    if level == 3 or ram and int(ram[1]) > 12:
-        return "heavy", "minimum graphics card or memory is above this laptop"
+    memory, power = machine()
+    if ram and int(ram[1]) > memory - (4 if power in (1, 2) else 0):
+        return "heavy", f"needs {ram[1]} GB of memory"
+    if power and level > power:
+        return "heavy", "needs a stronger graphics card"
     if deck == 1 or not deck and not native:
         return "unsupported", "no sign that it works on Linux"
     status = {3: "Steam Deck Verified", 2: "Steam Deck Playable"}.get(deck, "has a Linux version")
-    if level == 1 and (deck >= 2 or native):
-        return "likely", f"{status}, modest minimum graphics"
-    return "uncertain", f"{status}, " + ("minimum graphics card is close to this laptop's limit" if level == 2 else "graphics needs are unclear" if not level else "not rated Verified")
+    if level and level < (power or 2):
+        return "likely", f"{status}, modest graphics needs"
+    return "uncertain", f"{status}, " + ("graphics needs are unclear" if not level else "close to the graphics card's limit" if power else "graphics card not recognised")
 
 
 def licences():
-    raw = (STEAM / "appcache/packageinfo.vdf").read_bytes()
+    raw = (steam_root() / "appcache/packageinfo.vdf").read_bytes()
     if raw[:4] != b"(UV\x06":
-        raise SystemExit("Steam changed packageinfo.vdf; owned games can't be read until arcade-store is updated")
+        raise SystemExit("Steam changed packageinfo.vdf; owned games can't be read until this is updated")
     pos, apps = 8, {}
 
     def text():
@@ -137,7 +192,7 @@ def licences():
 
 
 def account():
-    return max(STEAM.glob("userdata/*/config/localconfig.vdf"), key=lambda p: p.stat().st_mtime)
+    return max(steam_root().glob("userdata/*/config/localconfig.vdf"), key=lambda p: p.stat().st_mtime)
 
 
 def played():
@@ -150,10 +205,10 @@ def played():
 
 
 def manifests():
-    libraries = re.findall(r'"path"\s+"([^"]+)"', (STEAM / "steamapps/libraryfolders.vdf").read_text())
     out = {}
-    for library in {Path(x).resolve() for x in libraries}:
+    for library in libraries():
         for path in library.glob("steamapps/appmanifest_*.acf"):
             values = dict(re.findall(r'\n\t"(\w+)"\t+"([^"]*)"', path.read_text(errors="replace")))
-            out[int(values["appid"])] = values
+            if "appid" in values:
+                out[int(values["appid"])] = values
     return out

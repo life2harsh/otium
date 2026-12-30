@@ -1,29 +1,18 @@
 #!/usr/bin/env python3
-import json, os, re, urllib.parse, urllib.request
+import json, os, re, sys, urllib.parse, urllib.request
 from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "store"))
+from steamdata import CONF, DATA, manifests, read, steam_command, steam_root, write
 
-H = Path.home()
-STEAM = H / ".local/share/Steam"
-DATA = H / ".local/share/arcade"
-GAMES, COVERS, CONF = DATA / "games.d", DATA / "covers", H / ".config/arcade"
+GAMES, COVERS = DATA / "games.d", DATA / "covers"
 TOOLS = re.compile(r"^(Proton|Steam Linux Runtime|Steamworks Common)", re.I)
 FIELDS = dict(id=None, name="", source="steam", appid=None, launch=[], cover=None, installed=True,
               status="ready", fps=None, last_played=None, note="")
 
 
-def read(path, default):
-    try:
-        return json.loads(path.read_text())
-    except (OSError, ValueError):
-        return default
-
-
-def write(path, data):
-    if read(path, None) == data:
-        return
-    tmp = path.with_name(f".{path.name}.{os.getpid()}")
-    tmp.write_text(json.dumps(data, indent=1, ensure_ascii=False))
-    tmp.replace(path)
+def save(path, data):
+    if read(path, None) != data:
+        write(path, data)
 
 
 def fetch(url, headers={}):
@@ -35,17 +24,8 @@ def fetch(url, headers={}):
         return None
 
 
-def steam_games():
-    libs = re.findall(r'"path"\s+"([^"]+)"', (STEAM / "steamapps/libraryfolders.vdf").read_text())
-    for acf in (f for lib in libs for f in Path(lib).glob("steamapps/appmanifest_*.acf")):
-        kv = dict(re.findall(r'^\t"(\w+)"\t+"(.*)"$', acf.read_text(), re.M))
-        if not TOOLS.match(kv.get("name", "Proton")):
-            yield (int(kv["appid"]), kv["name"].replace("™", "").strip(),
-                   bool(int(kv.get("StateFlags", 0)) & 4), int(kv.get("LastPlayed", 0)) or None)
-
-
 def local_cover(appid):
-    root = STEAM / f"appcache/librarycache/{appid}"
+    root = steam_root() / f"appcache/librarycache/{appid}"
     for name in ("library_600x900.jpg", "library_capsule.jpg"):
         for hit in root.rglob(name):
             return str(hit)
@@ -80,23 +60,25 @@ for d in (GAMES, COVERS, CONF):
     d.mkdir(parents=True, exist_ok=True)
 names = read(CONF / "names.json", {})
 seen = set()
-for appid, name, ready, played in steam_games():
+for appid, game in manifests().items():
+    if TOOLS.match(game.get("name", "Proton")):
+        continue
     path = GAMES / f"steam-{appid}.json"
     old = read(path, {})
     seen.add(path.name)
-    write(path, FIELDS | old | dict(
-        id=path.stem, name=names.get(path.stem, name), appid=appid, installed=ready,
-        launch=["steam", "-silent", f"steam://rungameid/{appid}"],
-        last_played=max(played or 0, old.get("last_played") or 0) or None))
+    save(path, FIELDS | old | dict(
+        id=path.stem, name=names.get(path.stem, game["name"].replace("™", "").strip()), appid=appid,
+        installed=int(game.get("StateFlags", 0)) & 4 > 0, launch=[*steam_command(), "-silent", f"steam://rungameid/{appid}"],
+        last_played=max(int(game.get("LastPlayed", 0)), old.get("last_played") or 0) or None))
 for path in GAMES.glob("*.json"):
     game = read(path, None)
     if not game:
         continue
     if game["source"] == "steam" and path.name not in seen:
-        write(path, game | dict(installed=False))
+        save(path, game | dict(installed=False))
         continue
     fixed = game["id"] in names
     if fixed or not (game.get("cover") and os.path.exists(game["cover"])):
         found = cover(game, names.get(game["id"], game["name"]), fixed)
         if found:
-            write(path, (read(path, None) or game) | dict(cover=found))
+            save(path, (read(path, None) or game) | dict(cover=found))

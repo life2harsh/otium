@@ -20,8 +20,8 @@ flock -n 9 || { say "Setup already running" "Try again when it finishes."; exit 
 req=$*
 [ -f "$req" ] && req="Set up the game in this archive: $(realpath "$req")"
 export ARCADE_RUN=$HOME/.local/share/arcade/runs/$(date +%Y%m%d-%H%M%S)
-mkdir -p "$ARCADE_RUN"
-say "Setting up your game" "This can take a while. I'll tell you when it's done."
+mkdir -p "$ARCADE_RUN" "$HOME/Games"
+say "Setting up your game"
 cd "$ARCADE_RUN"
 if nice timeout 45m claude -p "$req" --restricted --strict-mcp-config --model sonnet --tools "Bash,Read" \
   --allowedTools "Bash(arcade-step *)" "Read(/$HOME/Games/**)" "Read(/$ARCADE_RUN/**)" \

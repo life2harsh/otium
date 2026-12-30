@@ -1,4 +1,3 @@
-import csv
 from pathlib import Path
 
 
@@ -7,14 +6,20 @@ def hud(folder):
                                               f"log_interval=100,output_folder={folder}")
 
 
+def sample(line):
+    try:
+        fps, ms = map(float, line.split(",")[:2])
+        return [(fps, ms)] if 0 < ms < 1e9 and 0 <= fps < 1e9 else []
+    except ValueError:
+        return []
+
+
 def frames(folder, least=100):
     best = []
     for f in Path(folder).glob("*.csv"):
-        if "summary" in f.name or f.name.startswith("gamescope"):
-            continue
-        rows = list(csv.reader(f.open(errors="replace")))
-        head = next((i for i, r in enumerate(rows) if r[:2] == ["fps", "frametime"]), len(rows))
-        best = max(best, [(float(r[0]), float(r[1])) for r in rows[head + 1:] if len(r) > 1 and float(r[1]) > 0], key=len)
+        if "summary" not in f.name and not f.name.startswith("gamescope"):
+            log = f.read_text(errors="replace").partition("fps,frametime")[2]
+            best = max(best, [s for line in log.splitlines()[1:] for s in sample(line)], key=len)
     if len(best) < least:
         return None, None
     times = sorted(t for _, t in best)

@@ -8,10 +8,10 @@ for d in "$game" "$prefix"; do
   case "$d" in "$HOME"/Games/?*/?*|"$HOME"/Games/?*) ;; *) echo "refusing $d: must be inside ~/Games" >&2; exit 2;; esac
 done
 hud=$HOME/.local/share/arcade/mangohud
-mkdir -p "$prefix" "$hud"
 umu=$HOME/.local/share/umu run=$XDG_RUNTIME_DIR
+mkdir -p "$prefix" "$hud" "$umu"
 args=(--unshare-user --unshare-pid --unshare-uts "${net[@]}" --die-with-parent --new-session
-  --ro-bind /usr /usr --ro-bind /etc /etc --symlink usr/bin /bin --symlink usr/bin /sbin --symlink usr/lib /lib --symlink usr/lib /lib64
+  --ro-bind /usr /usr --ro-bind /etc /etc
   --proc /proc --dev /dev --dev-bind-try /dev/dri /dev/dri --dev-bind-try /dev/input /dev/input
   --ro-bind /sys /sys --ro-bind-try /run/udev /run/udev
   --tmpfs /tmp --tmpfs /var --dir /var/tmp --tmpfs "$HOME" --perms 0700 --dir "$run"
@@ -19,6 +19,10 @@ args=(--unshare-user --unshare-pid --unshare-uts "${net[@]}" --die-with-parent -
   --bind "$game" "$game" --bind "$prefix" "$prefix" --bind "$hud" "$hud" --chdir "$game"
   --ro-bind-try "$run/pulse/native" "$run/pulse/native"
   --clearenv)
+for d in /bin /sbin /lib /lib32 /lib64 /libx32; do
+  if [ -L "$d" ]; then args+=(--symlink "$(readlink "$d")" "$d"); elif [ -d "$d" ]; then args+=(--ro-bind "$d" "$d"); fi
+done
+[ -d "${PROTONPATH-}" ] && args+=(--ro-bind "$PROTONPATH" "$PROTONPATH")
 for d in /dev/hidraw*; do [ -r "$d" ] && args+=(--dev-bind "$d" "$d"); done
 [ -n "${net[*]}" ] || args+=(--ro-bind-try /run/systemd/resolve /run/systemd/resolve)
 if [ -n "${GAMESCOPE_WAYLAND_DISPLAY-}" ]; then
