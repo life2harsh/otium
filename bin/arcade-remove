@@ -1,0 +1,79 @@
+#!/usr/bin/env python3
+import fcntl, json, os, re, subprocess, sys, time
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "store"))
+from steamdata import DATA, H, manifests, open_steam, read, steam_pid, write
+
+GAMES, RUN = H / "Games", Path(os.environ["XDG_RUNTIME_DIR"])
+
+
+def say(state, **more):
+    print(json.dumps(dict(state=state, **more)), flush=True)
+
+
+def refuse(reason):
+    say("failed", reason=reason)
+    sys.exit(1)
+
+
+def taken(name):
+    path = RUN / name
+    if not path.exists():
+        return False
+    with path.open() as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return True
+    return False
+
+
+def owned_folder(gid):
+    folder = GAMES / gid
+    safe = re.fullmatch(r"[a-z0-9][a-z0-9-]{1,50}", gid) and (DATA / "owned" / gid).is_file()
+    return folder if safe and folder.is_dir() and folder.resolve() == GAMES.resolve() / gid else None
+
+
+def steam_size(app):
+    m = manifests().get(app) or refuse("not installed")
+    flags = int(m.get("StateFlags", 0))
+    if flags & 64 or steam_pid(app):
+        refuse("it's running")
+    if flags & ~6:
+        refuse("Steam is still downloading it")
+    return int(m.get("SizeOnDisk", 0))
+
+
+args = [a for a in sys.argv[1:] if a != "--check"]
+if len(args) != 1:
+    sys.exit("usage: arcade-remove [--check] <game id>")
+gid = args[0]
+path = DATA / "games.d" / f"{Path(gid).name}.json"
+game = read(path, None)
+if not game or game.get("id") != gid:
+    refuse("not in your library")
+if taken(f"arcade-{gid}.lock"):
+    refuse("it's running")
+steam = game["source"] == "steam"
+if steam:
+    size = steam_size(int(game["appid"]))
+else:
+    folder = owned_folder(gid) or refuse("its folder wasn't made by the game setup")
+    if taken("arcade-setup.lock"):
+        refuse("a game is being set up")
+    size = int(subprocess.run(["du", "-sB1", folder], capture_output=True, text=True).stdout.split()[0])
+if "--check" in sys.argv:
+    say("ok", size=f"{size / 1e9:.1f} GB" if size >= 1e9 else f"{max(1, round(size / 1e6))} MB")
+    sys.exit()
+say("waiting")
+if steam:
+    open_steam(f"steam://uninstall/{game['appid']}")
+    end = time.time() + 600
+    while int(game["appid"]) in manifests():
+        if time.time() > end:
+            refuse("not confirmed in Steam")
+        time.sleep(1)
+elif subprocess.run(["gio", "trash", folder], capture_output=True).returncode:
+    refuse("couldn't move it to the trash")
+write(path, read(path, game) | dict(installed=False))
+say("gone")

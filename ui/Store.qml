@@ -15,6 +15,8 @@ Singleton {
     property string news: ""
     property string trouble: ""
     property var wish: null
+    property var parting: null
+    property var weight: null
     property bool looking: false
     property bool broken: false
     readonly property var active: Object.keys(jobs).filter(a => jobs[a].state !== "failed")
@@ -87,6 +89,18 @@ Singleton {
         if (job) all[appid] = job; else delete all[appid]
         jobs = all
     }
+    function weigh(id) {
+        weight = null
+        scale.running = false
+        if (!id) return
+        scale.id = id
+        scale.running = true
+    }
+    function remove(game) {
+        if (remover.running) return
+        parting = { id: game.id, name: game.name, state: "waiting" }
+        remover.running = true
+    }
     function install(appid) { if (!active.includes(String(appid))) set(appid, { state: "waiting", percent: 0 }) }
     function watch(appid) { if (!jobs[appid]) set(appid, { state: "waiting", percent: 0, seen: true }) }
     function refresh() { load.running = true; if (Settings.live) ongoing.running = true }
@@ -126,6 +140,30 @@ Singleton {
         command: ["timeout", "20", Settings.bin + "/arcade-install", "--check", app]
         stdout: SplitParser { onRead: line => root.checks = Object.assign({}, root.checks, { [checker.app]: JSON.parse(line) }) }
     }
+    Process {
+        id: scale
+        property string id
+        command: [Settings.bin + "/arcade-remove", "--check", id]
+        stdout: SplitParser { onRead: line => { const said = JSON.parse(line); if (said.state === "ok") root.weight = Object.assign(said, { id: scale.id }) } }
+    }
+    Process {
+        id: remover
+        command: [Settings.bin + "/arcade-remove", root.parting?.id ?? ""]
+        stdout: SplitParser {
+            onRead: line => {
+                const now = JSON.parse(line)
+                if (now.state !== "gone") return root.parting = Object.assign({}, root.parting, now)
+                root.news = root.parting.name + " is uninstalled"
+                fade.restart()
+                root.parting = null
+                Games.refresh()
+                Games.sync()
+            }
+        }
+        onExited: if (root.parting && root.parting.state !== "failed") root.parting = null
+    }
+    Timer { id: dropped; interval: 30000; onTriggered: remover.running = false }
+    Connections { target: Service; function onFrontChanged() { if (Service.front && remover.running) dropped.restart(); else dropped.stop() } }
     Process {
         id: ongoing
         command: [Settings.bin + "/arcade-install", "--active"]

@@ -351,7 +351,7 @@ class Mode:
                 break
 
     def return_steam(self):
-        note("download started, Steam goes back")
+        note("Steam is done, it goes back")
         self.steam, self.want, self.apps = False, 0, installs()
         self.done |= set(self.wins)
         self.arrange()
@@ -456,7 +456,7 @@ class Mode:
     def tick(self):
         if self.status["locked"] and not self.locked():
             self.publish()
-        if self.shopping() and installs() - self.apps:
+        if self.shopping() and installs() != self.apps:
             self.return_steam()
         if self.settle and time.time() >= self.settle:
             self.settled()

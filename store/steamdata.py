@@ -43,6 +43,26 @@ def steam_command():
     return ["snap", "run", "steam"] if "/snap/steam/" in root else ["steam"]
 
 
+def steam_pid(appid):
+    tag = b"AppId=%d" % appid
+    for p in Path("/proc").glob("[0-9]*/cmdline"):
+        try:
+            args = p.read_bytes().split(b"\0")
+        except OSError:
+            continue
+        if b"SteamLaunch" in args and tag in args:
+            return p.parent
+
+
+def steam_up():
+    return not subprocess.run(["pgrep", "-u", str(os.getuid()), "-x", "steam"], capture_output=True).returncode
+
+
+def open_steam(url):
+    env = [f"--setenv={k}={os.environ[k]}" for k in ("WAYLAND_DISPLAY", "DISPLAY", "PATH") if k in os.environ]
+    subprocess.run(["systemd-run", "--user", "--collect", "-q", *env, *steam_command(), *([] if steam_up() else ["-silent"]), url])
+
+
 def libraries():
     listed = steam_root() / "steamapps/libraryfolders.vdf"
     paths = re.findall(r'"path"\s+"([^"]+)"', listed.read_text()) if listed.exists() else []

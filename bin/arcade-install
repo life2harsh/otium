@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-import json, os, re, shutil, subprocess, sys, time
+import json, re, shutil, subprocess, sys, time
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "store"))
-from steamdata import CC, DATA, items, libraries, manifests, read, requirement, runs, steam_command
+from steamdata import CC, DATA, items, libraries, manifests, open_steam, read, requirement, runs
 
 
 def say(state, **more):
@@ -33,15 +33,6 @@ def progress(app):
     files = (f for lib in libraries() for f in Path(lib, "steamapps/downloading", str(app)).rglob("*"))
     disk, staged = sum(on_disk(f) for f in files), int(m.get("BytesToStage", 0))
     return "downloading", min(99, int(100 * max(told / size if size else 0, disk / staged if staged else 0)))
-
-
-def steam_up():
-    return not subprocess.run(["pgrep", "-u", str(os.getuid()), "-x", "steam"], capture_output=True).returncode
-
-
-def open_steam(url):
-    env = [f"--setenv={k}={os.environ[k]}" for k in ("WAYLAND_DISPLAY", "DISPLAY", "PATH") if k in os.environ]
-    subprocess.run(["systemd-run", "--user", "--collect", "-q", *env, *steam_command(), *([] if steam_up() else ["-silent"]), url])
 
 
 flags = {a for a in sys.argv[1:] if a.startswith("--")}

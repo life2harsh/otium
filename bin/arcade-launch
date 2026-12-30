@@ -3,7 +3,7 @@ import fcntl, json, os, subprocess, sys, tempfile, threading, time
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "store"))
 from arcade_fps import frames, hud
-from steamdata import START_LIMIT
+from steamdata import START_LIMIT, steam_pid
 
 DATA = Path.home() / ".local/share/arcade"
 RUN = Path(os.environ["XDG_RUNTIME_DIR"])
@@ -20,17 +20,6 @@ except BlockingIOError:
 def windows():
     out = subprocess.run(["niri", "msg", "-j", "windows"], capture_output=True, text=True).stdout
     return {w["id"]: w for w in json.loads(out or "[]")}
-
-
-def steam_pid(appid):
-    tag = b"AppId=%d" % appid
-    for p in Path("/proc").glob("[0-9]*/cmdline"):
-        try:
-            args = p.read_bytes().split(b"\0")
-        except OSError:
-            continue
-        if b"SteamLaunch" in args and tag in args:
-            return p.parent
 
 
 def watch(before, size, stop):

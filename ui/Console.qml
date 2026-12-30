@@ -60,7 +60,20 @@ Item {
     function go(where) { Sound.play(where === "home" ? "back" : "select"); if (where === "shelf") browsed = library.game; view = where }
     readonly property var job: card ? Store.jobs[card.appid] : null
     readonly property var facts: card ? Store.checks[card.appid] : null
-    function show(what) { sure = false; topic = what; Sound.play("select"); sheet = true }
+    readonly property bool parting: !!victim && Store.parting?.id === victim.id
+    property var victim: null
+    readonly property var victimRows: parting && Store.parting?.state !== "failed" ? [
+        ...(victim.source === "steam" ? [{ label: "Show Steam", press: () => Service.send("steam") }] : []),
+        { label: "Close", press: () => sheet = false }
+    ] : [
+        { label: "Keep", press: () => sheet = false },
+        { label: "Uninstall", press: () => { panel.index = 0; Store.remove(victim) } }
+    ]
+    readonly property var victimNotes: !parting ? ["Frees " + (Store.weight?.size ?? "")] : Store.parting?.state === "failed" ? [Store.cap(Store.parting.reason)]
+        : [victim.source === "steam" ? "Confirm in Steam" : "Moving to trash"]
+    function doom() { victim = chosen; panel.index = 0; if (Store.parting?.state === "failed") Store.parting = null; topic = "remove" }
+    Connections { target: Games; function onAllChanged() { if (root.sheet && root.topic === "remove" && !Games.find(root.victim.id)) root.sheet = false } }
+    function show(what) { sure = false; if (what === "options") Store.weigh(chosen?.coming ? "" : chosen?.id); topic = what; Sound.play("select"); sheet = true }
     function choose() {
         sheet = false
         Shots.browse()
@@ -87,6 +100,7 @@ Item {
         { label: "Mute everything", on: Settings.muted, press: () => Settings.muted = !Settings.muted },
         { label: "Reduce motion", on: Settings.calm, press: () => Settings.calm = !Settings.calm },
         ...(chosen && !chosen.coming ? [{ label: "Finished this game", on: Settings.finished.includes(chosen.id), press: () => Settings.finish(chosen.id) }] : []),
+        ...(chosen && (Store.weight?.id === chosen.id || Store.parting?.id === chosen.id) ? [{ label: "Uninstall", press: doom }] : []),
         { label: "Back to work", press: () => Service.send("toggle") }
     ]
     readonly property bool ready: !!card && !!Games.find(card.id)
@@ -175,6 +189,7 @@ Item {
         function onRowChanged() {
             const at = Games.row.findIndex(g => g.id === root.mark)
             root.stay = ""
+            if (!Games.all.length && !root.browsed?.wall) root.browsed = null
             root.sel = root.end ? Games.row.length : at < 0 ? Math.min(root.sel, Math.max(0, Games.row.length - 1)) : at
             library.index = Math.min(library.index, Math.max(0, Games.all.length - 1))
         }
@@ -465,9 +480,9 @@ Item {
         id: panel
         open: root.sheet && !root.launching
         slide: side.value
-        title: root.topic === "game" ? root.card?.name ?? "" : root.topic === "shot" ? root.sure ? "Delete this screenshot?" : root.shot?.name ?? "" : "Options"
-        notes: root.topic === "game" ? root.cardNotes : []
-        rows: root.topic === "game" ? root.cardRows : root.topic === "shot" ? root.shotRows : root.optionRows
+        title: root.topic === "game" ? root.card?.name ?? "" : root.topic === "remove" ? "Uninstall " + (root.victim?.name ?? "") + "?" : root.topic === "shot" ? root.sure ? "Delete this screenshot?" : root.shot?.name ?? "" : "Options"
+        notes: root.topic === "game" ? root.cardNotes : root.topic === "remove" ? root.victimNotes : []
+        rows: root.topic === "game" ? root.cardRows : root.topic === "remove" ? root.victimRows : root.topic === "shot" ? root.shotRows : root.optionRows
         tint: root.tint
         onClose: root.act("back")
     }
