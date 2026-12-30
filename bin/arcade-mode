@@ -3,12 +3,16 @@ import json, os, re, selectors, signal, socket, subprocess, sys, time
 from pathlib import Path
 
 ROOT, HOME = Path(__file__).resolve().parent.parent, Path.home()
+sys.path.insert(0, str(ROOT / "store"))
+from steamdata import CONF, START_LIMIT, steam_command, steam_root
+
 UI = ROOT / "ui"
 RUN = Path(os.environ.get("ARCADE_RUN_DIR", os.environ["XDG_RUNTIME_DIR"]))
 STATE, RULES, SOCK, LOG = RUN / "arcade.json", RUN / "arcade.kdl", RUN / "arcade.sock", RUN / "arcade.log"
 GAME_STATE = RUN / "arcade-game.json"
 GAMES, LOCK = HOME / ".local/share/arcade/games.d", Path(os.environ["XDG_RUNTIME_DIR"]) / "nothing-lock.lock"
-NIRI = HOME / ".config/niri"
+NIRI = Path(os.environ.get("NIRI_CONFIG") or Path(os.environ.get("XDG_CONFIG_HOME") or HOME / ".config") / "niri/config.kdl")
+BIND = re.compile(r"^\s*((?:(?:Mod|Super|Win|Ctrl|Control|Alt|Shift)\+)+\S+)([^{]*\{[^}]*)", re.M | re.I)
 KEEP = re.compile(r"XF86|Escape|Delete|Space\b|Print|Shift\+[S2P]$|Mod\+ALT\+L|Mod\+Q", re.I)
 GAME = re.compile(r"steam_app_\d+|gamescope|.*\.exe", re.I)
 CHATTER = re.compile(r"notificationtoasts|^(Special Offers|Friends List|Steam)$", re.I)
@@ -72,8 +76,8 @@ def run(*cmd):
         return ""
 
 
-def island(verb):
-    run("qs", "-p", str(HOME / ".config/quickshell/nothing-ring"), "ipc", "call", "island", verb)
+def hook(moment):
+    run(str(CONF / "hook"), moment)
 
 
 def quiet_dnd(state):
@@ -81,11 +85,35 @@ def quiet_dnd(state):
         run("noctalia", "msg", *words)
 
 
-def dropterm():
-    return any(l["namespace"] == "kitty-quick-access" and l["layer"] == "Overlay" for l in ask("Layers")["Layers"])
+def config(path, seen):
+    if path in seen or path == RULES or not path.is_file():
+        return ""
+    seen.add(path)
+    text = path.read_text()
+    parts = re.findall(r'^\s*include\s+(?:optional=\S+\s+)?"([^"]+)"', text, re.M)
+    return "\n".join([text, *(config(path.parent / Path(p).expanduser(), seen) for p in parts)])
 
 
-def locked():
+def rules(back):
+    found = {}
+    for key, body in BIND.findall(config(NIRI, set())):
+        if not KEEP.search(key) and not re.search("arcade-toggle|lock", body, re.I):
+            same = key.lower().replace("control+", "ctrl+").replace("win+", "super+")
+            found[frozenset(same.split("+"))] = f'    {key} {{ spawn "true"; }}\n'
+    base = MODE.replace('"arcade-back"', json.dumps(back, ensure_ascii=False))
+    trial = RUN / "arcade-trial.kdl"
+    trial.write_text(base + "binds {\n" + "".join(found.values()) + "}\n")
+    if subprocess.run(["niri", "validate", "-c", trial], capture_output=True).returncode:
+        note("niri rejected the shortcut rules, shortcuts stay on")
+        trial.write_text(base)
+    trial.replace(RULES)
+
+
+def hinted():
+    return run("loginctl", "show-session", os.environ.get("XDG_SESSION_ID", "auto"), "-p", "LockedHint", "--value") == "yes"
+
+
+def held():
     try:
         tag = f":{LOCK.stat().st_ino} "
     except OSError:
@@ -105,7 +133,7 @@ def started_by_us(pid):
 
 
 def friends():
-    text = "".join(p.read_text(errors="replace").partition('"friends"')[2] for p in HOME.glob(".local/share/Steam/userdata/*/config/localconfig.vdf"))
+    text = "".join(p.read_text(errors="replace").partition('"friends"')[2] for p in steam_root().glob("userdata/*/config/localconfig.vdf"))
     return set(re.findall(r'"(?:name|\d+)"\s+"([^"]+)"', text))
 
 
@@ -117,22 +145,20 @@ def note(*words):
 def leave():
     state = json.loads(STATE.read_text())
     RULES.unlink(missing_ok=True)
-    room, back = named("arcade"), named("arcade-back")
+    room, back = named("arcade"), named(state.get("back", "arcade-back"))
     for w in windows():
         if back and w["id"] in state["borrowed"]:
             act("MoveWindowToWorkspace", window_id=w["id"], reference={"Id": back["id"]}, focus=False)
     if not room or room["is_focused"]:
         focus(back)
     act("LoadConfigFile")
-    if back and not state["named"]:
+    if back and back["name"] == "arcade-back":
         act("UnsetWorkspaceName", reference={"Id": back["id"]})
     if room and not any(w["workspace_id"] == room["id"] for w in windows()):
         act("UnsetWorkspaceName", reference={"Id": room["id"]})
-    island("restore")
+    hook("leave")
     if state["dnd"] == "off":
         quiet_dnd("off")
-    if state["dropterm"] and not dropterm():
-        run(str(HOME / ".local/bin/dropterm"))
     STATE.unlink()
 
 
@@ -149,8 +175,27 @@ class Mode:
         self.server.bind(str(SOCK))
         self.server.listen()
         self.sel.register(self.server, selectors.EVENT_READ, self.accept)
-        self.qs, self.status = None, {}
+        self.qs, self.status, self.hint = None, {}, hinted()
+        try:
+            self.bus = subprocess.Popen(["gdbus", "monitor", "--system", "--dest", "org.freedesktop.login1"], stdout=subprocess.PIPE)
+            self.sel.register(self.bus.stdout, selectors.EVENT_READ, self.session)
+        except OSError:
+            self.bus = None
         self.report("idle")
+
+    def session(self, pipe):
+        data = os.read(pipe.fileno(), 65536)
+        if not data:
+            self.sel.unregister(pipe)
+            self.bus = None
+        if not data or b"LockedHint" in data:
+            self.hint = hinted()
+            self.publish()
+
+    def locked(self):
+        if not self.bus:
+            self.hint = hinted()
+        return self.hint or held()
 
     def accept(self, server):
         conn = server.accept()[0]
@@ -158,6 +203,7 @@ class Mode:
 
     def hear(self, conn):
         data = conn.recv(4096).decode(errors="replace")
+        free = self.on and not self.locked()
         for word in data.split("\n"):
             verb, _, arg = word.strip().partition(" ")
             if verb == "screen":
@@ -165,11 +211,11 @@ class Mode:
                 self.shown = None
             elif verb == "toggle":
                 self.toggle()
-            elif verb == "play" and self.on:
+            elif verb == "play" and free:
                 self.play(arg)
-            elif verb == "steam" and self.on:
+            elif verb == "steam" and free:
                 self.borrow_steam()
-            elif verb == "store" and self.on and arg.isdigit():
+            elif verb == "store" and free and arg.isdigit():
                 self.open_page(f"steam://store/{arg}")
         if not data:
             self.sel.unregister(conn)
@@ -179,13 +225,17 @@ class Mode:
 
     def report(self, state, reason=""):
         game = self.game or self.status
-        self.status = dict(state=state, id=game.get("id", ""), name=game.get("name", ""), reason=reason, queued=self.pending)
-        tmp = GAME_STATE.with_suffix(".tmp")
-        tmp.write_text(json.dumps(self.status, ensure_ascii=False) + "\n")
-        tmp.replace(GAME_STATE)
+        self.status = dict(state=state, id=game.get("id", ""), name=game.get("name", ""), reason=reason)
         if self.game and state in ("exited", "failed"):
             note(state, game["id"], reason)
             self.game = None
+        self.publish()
+
+    def publish(self):
+        self.status |= dict(queued=self.pending, locked=self.locked())
+        tmp = GAME_STATE.with_suffix(".tmp")
+        tmp.write_text(json.dumps(self.status, ensure_ascii=False) + "\n")
+        tmp.replace(GAME_STATE)
         if self.shown:
             self.show(self.shown["up"], self.shown["front"])
 
@@ -198,17 +248,18 @@ class Mode:
                 s.sendall(json.dumps(state).encode() + b"\n")
 
     def toggle(self):
-        if self.on and locked():
+        locked = self.locked()
+        if self.on and locked:
             self.leaving = not self.leaving
             self.show(True, self.front)
         elif self.on:
             self.exit()
-        elif locked():
+        elif locked:
             self.pending = not self.pending
             self.output = ask("FocusedOutput")["FocusedOutput"]["name"]
-            island("hide" if self.pending else "restore")
+            hook("queue" if self.pending else "leave")
             self.show(self.pending)
-            self.report(self.status["state"], self.status["reason"])
+            self.publish()
         else:
             self.enter()
 
@@ -224,16 +275,18 @@ class Mode:
             focus(room)
         else:
             self.show(True)
-        state = dict(named=here["name"], borrowed=[], dropterm=dropterm(), dnd=run("noctalia", "msg", "notification-dnd-status"))
-        STATE.write_text(json.dumps(state))
-        quiet_dnd("on")
-        island("hide")
-        if state["dropterm"]:
-            run(str(HOME / ".local/bin/dropterm"))
         if here["name"] == "arcade":
             here = next(w for w in ws if w["id"] != here["id"])
+        left = next((w for w in ws if w["name"] == "arcade-back"), None)
+        self.back = here["name"] or "arcade-back"
+        STATE.write_text(json.dumps(dict(back=self.back, borrowed=[], dnd=run("noctalia", "msg", "notification-dnd-status"))))
+        quiet_dnd("on")
+        hook("enter")
+        if left and left["id"] != here["id"]:
+            act("UnsetWorkspaceName", reference={"Id": left["id"]})
+        if not here["name"]:
+            act("SetWorkspaceName", name=self.back, workspace={"Id": here["id"]})
         if not room:
-            act("SetWorkspaceName", name="arcade-back", workspace={"Id": here["id"]})
             used = {w["workspace_id"] for w in wins}
             free = [w for w in spaces() if w["output"] == self.output and w["id"] not in used and not w["name"]]
             room = max(free, key=lambda w: w["idx"]) if free else None
@@ -241,10 +294,7 @@ class Mode:
                 act("FocusWorkspace", reference={"Index": 255})
                 room = next(w for w in spaces() if w["is_focused"])
             act("SetWorkspaceName", name="arcade", workspace={"Id": room["id"]})
-        elif not named("arcade-back"):
-            act("SetWorkspaceName", name="arcade-back", workspace={"Id": here["id"]})
-        keys = re.findall(r"^\s*((?:Mod|CTRL|ALT)\+\S+)", "\n".join(p.read_text() for p in NIRI.rglob("*.kdl")), re.M | re.I)
-        RULES.write_text(MODE + "binds {\n" + "".join(f'    {k} {{ spawn "true"; }}\n' for k in keys if not KEEP.search(k)) + "}\n")
+        rules(self.back)
         act("LoadConfigFile")
         act("CloseOverview")
         focus(named("arcade"))
@@ -269,7 +319,7 @@ class Mode:
         run("systemd-run", "--user", "--collect", "-q", *env, *cmd)
 
     def open_page(self, url):
-        self.spawn("steam", url)
+        self.spawn(*steam_command(), url)
         self.want = time.time() + 90
         self.borrow_steam()
 
@@ -303,14 +353,14 @@ class Mode:
         app, title = w["app_id"] or "", w["title"] or ""
         if w["id"] in self.borrowed:
             return self.steam
-        if w["id"] in self.old:
-            return app == "steam" and w["is_floating"] and not self.chatter(title)
         if w["id"] in self.kept:
             return True
         if app == "steam":
-            return not self.chatter(title)
+            return (w["id"] not in self.old or w["is_floating"]) and not self.chatter(title)
         if GAME.fullmatch(app) or started_by_us(w["pid"] or 0):
             return True
+        if w["id"] in self.old:
+            return False
         x11 = w["pid"] and Path(f"/proc/{w['pid']}/comm").read_text().startswith("xwayland-sat")
         return bool(x11 and self.game)
 
@@ -341,7 +391,7 @@ class Mode:
                 guests.append(w)
             if mine and w["workspace_id"] != room["id"] or not mine and w["workspace_id"] == room["id"]:
                 note("move", w["app_id"], repr(w["title"]), "to", "arcade" if mine else "work")
-                target = {"Id": room["id"]} if mine else {"Name": "arcade-back"}
+                target = {"Id": room["id"]} if mine else {"Name": self.back}
                 act("MoveWindowToWorkspace", window_id=w["id"], reference=target, focus=False)
         focused = next((w for w in all_ws.values() if w["is_focused"]), None)
         if focused and focused["id"] != room["id"]:
@@ -390,22 +440,22 @@ class Mode:
     def tick(self):
         if self.settle and time.time() >= self.settle:
             self.settled()
-        if self.leaving and not locked():
+        if self.leaving and not self.locked():
             self.exit()
-        if self.pending and not locked():
+        if self.pending and not self.locked():
             self.pending = False
-            self.report(self.status["state"], self.status["reason"])
+            self.publish()
             self.enter()
         if not self.game or self.on and self.wins or time.time() - self.game["since"] < 3:
             return
-        seen, late = self.game["seen"], time.time() - self.game["since"] > 120
+        seen, late = self.game["seen"], time.time() - self.game["since"] > START_LIMIT
         if run("systemctl", "--user", "is-active", f"arcade-game-{self.game['id']}") not in ("active", "activating"):
             if seen and time.time() - seen > 5:
                 self.report("exited")
             else:
                 self.report("failed", "it closed again right after opening" if seen else "it stopped before its window opened")
         elif late and self.on and not seen:
-            self.report("failed", "no window after 2 minutes")
+            self.report("failed", f"no window after {START_LIMIT // 60} minutes")
 
     def loop(self):
         env = os.environ | dict(ARCADE_SOCK=str(SOCK), QT_QPA_PLATFORM="wayland",
@@ -429,7 +479,7 @@ if sys.argv[1:] == ["--restore"]:
     if STATE.exists():
         leave()
     else:
-        island("restore")
+        hook("leave")
     sys.exit()
 signal.signal(signal.SIGTERM, stop)
 mode = Mode()
