@@ -29,7 +29,8 @@ Press F7. To use another key, change it in `~/.config/niri/cfg/arcade.kdl`.
 
 ## Use
 - **F7** enters and leaves. A running game stays alive when you leave, and F7 returns to it.
-- Home shows what you play. **Library** has four rooms: Installed, Not installed, Deals and Screenshots. Controls are in `ui/README.md`.
+- Home shows what you play, and anything that is downloading. Steam steps aside by itself once a download starts.
+- **Library** has four rooms: Installed, Not installed, Deals and Screenshots. Controls are in `ui/README.md`.
 - Install hands the game to Steam, and Deals open the game's Steam page. Close Steam's window, or press F7 twice, to come back.
 - While a game starts, **S** brings the Steam window here, for dialogs that need an answer.
 - `arcade-setup "<archive or request>"` sets up a downloaded game. New archives in Downloads also raise a "Set up" pop-up.

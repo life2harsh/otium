@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-import json, os, re, sys, urllib.parse, urllib.request
+import json, os, re, sys, time, urllib.parse, urllib.request
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "store"))
 from steamdata import CONF, DATA, manifests, read, steam_command, steam_root, write
@@ -59,16 +59,18 @@ def cover(game, name, fixed):
 for d in (GAMES, COVERS, CONF):
     d.mkdir(parents=True, exist_ok=True)
 names = read(CONF / "names.json", {})
-seen = set()
+seen, first = set(), not any(GAMES.glob("*.json"))
 for appid, game in manifests().items():
     if TOOLS.match(game.get("name", "Proton")):
         continue
     path = GAMES / f"steam-{appid}.json"
     old = read(path, {})
     seen.add(path.name)
-    save(path, FIELDS | old | dict(
+    here = int(game.get("StateFlags", 0)) & 4 > 0
+    fresh = dict(added=int(time.time())) if here and not first and not old.get("installed") else {}
+    save(path, FIELDS | old | fresh | dict(
         id=path.stem, name=names.get(path.stem, game["name"].replace("™", "").strip()), appid=appid,
-        installed=int(game.get("StateFlags", 0)) & 4 > 0, launch=[*steam_command(), "-silent", f"steam://rungameid/{appid}"],
+        installed=here, launch=[*steam_command(), "-silent", f"steam://rungameid/{appid}"],
         last_played=max(int(game.get("LastPlayed", 0)), old.get("last_played") or 0) or None))
 for path in GAMES.glob("*.json"):
     game = read(path, None)

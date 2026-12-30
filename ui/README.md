@@ -16,9 +16,9 @@ The full-screen game screen for Arcade. The game you played last fills the room;
 The mouse works everywhere too. Hints follow whatever you used last. Controllers can be plugged in at any time and are ignored while a game runs or the session is locked.
 
 ## What it shows
-- The row holds four games: the ones played in the last 60 days, newest first, then ones you haven't touched for longest. Everything else is in Library.
+- The row holds four games: the ones played in the last 60 days, newest first, then ones you haven't touched for longest. Everything else is in Library. A game that is downloading sits second in the row with its progress, and stays there, ready to play, when it finishes.
 - Library has four rooms. **Installed** is every game here. **Not installed** starts with a few you would probably like, and "Browse all" opens the full list with search. **Deals** has single games, sets and a waiting list; ended offers disappear. Prices use the `currency` in `deals.json`. **Screenshots** has the ones Steam took, newest first and grouped by game.
-- Install shows the size, free space and whether the game should run. A download's progress shows on its game, or at the bottom left while another game is selected.
+- Install shows the size, free space and whether the game should run. A download's progress shows on its game in Library and on the home row.
 - A screenshot can be copied, shown in its folder, used as the background or moved to the system trash. `../bin/arcade-shots` does this; it never edits Steam's own list, so a deleted one can stay listed in Steam.
 - The background follows the selected game. A game whose art hasn't arrived gets a drawn scene in its cover's colours. Options can fix one wallpaper instead: art from your games, or a picture from your Pictures folder or a folder directly inside it (newest 100).
 - Options has the background, music, sounds, sound style (Felt, Wood or Cushion), mute, reduced motion, and "Finished", which moves a game to the end.

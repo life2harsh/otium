@@ -8,15 +8,17 @@ Singleton {
     property var all: []
     property var art: ({})
     property bool loaded: false
-    readonly property var row: all.slice(0, 4)
+    readonly property var row: [...all.slice(0, 1), ...Store.coming, ...all.slice(1)].slice(0, 4)
 
     function find(id) { return all.find(g => g.id === id) ?? null }
     function sort(list) {
         const now = Date.now() / 1000, done = Settings.finished
-        const recent = g => g.last_played && now - g.last_played < 60 * 86400
+        const at = g => g.last_played ?? g.added ?? 0, recent = g => now - at(g) < 60 * 86400
         const rank = g => done.includes(g.id) ? 2 : recent(g) ? 0 : 1
-        return list.filter(g => g.installed && g.status === "ready").sort((a, b) => rank(a) - rank(b)
-            || (rank(a) === 0 ? b.last_played - a.last_played : (a.last_played ?? 0) - (b.last_played ?? 0)))
+        const out = list.filter(g => g.installed && g.status === "ready").sort((a, b) => rank(a) - rank(b)
+            || (rank(a) === 0 ? at(b) - at(a) : (a.last_played ?? 0) - (b.last_played ?? 0)))
+        const last = out.findIndex(g => g.last_played)
+        return last > 0 && rank(out[last]) === 0 ? [out[last], ...out.filter((g, i) => i !== last)] : out
     }
     function file(path) { return path ? "file://" + encodeURI(path).replace(/#/g, "%23").replace(/\?/g, "%3F") : "" }
     function look(game) {
