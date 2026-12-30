@@ -8,6 +8,7 @@ Item {
     property bool sheet: false
     property string mark: ""
     property string stay: ""
+    property bool end: false
     property real bump: 0
     readonly property bool launching: Service.busy
     readonly property var chosen: launching ? Games.find(Service.game) : view === "shelf" ? library.mine : Games.row[sel] ?? null
@@ -50,7 +51,7 @@ Item {
     readonly property var place: ({ room: library.room, heads: library.heads, browsing: library.browsing, query: library.query, game: library.game?.name, card: card?.name, notes: cardNotes, rows: panel.rows.map(x => x.label), jobs: Store.jobs, tint: tint })
     function type(key) { library.type(key) }
     function play(id = chosen?.id) {
-        if (!id || Service.busy) return
+        if (!Games.find(id) || Service.busy) return
         const at = Games.row.findIndex(g => g.id === id)
         if (at >= 0) sel = at
         Sound.play("launch")
@@ -85,7 +86,7 @@ Item {
         { label: "Sound style", choice: Sound.styles[Settings.style], turn: d => Settings.style = (Settings.style + d + Sound.styles.length) % Sound.styles.length },
         { label: "Mute everything", on: Settings.muted, press: () => Settings.muted = !Settings.muted },
         { label: "Reduce motion", on: Settings.calm, press: () => Settings.calm = !Settings.calm },
-        ...(chosen ? [{ label: "Finished this game", on: Settings.finished.includes(chosen.id), press: () => Settings.finish(chosen.id) }] : []),
+        ...(chosen && !chosen.coming ? [{ label: "Finished this game", on: Settings.finished.includes(chosen.id), press: () => Settings.finish(chosen.id) }] : []),
         { label: "Back to work", press: () => Service.send("toggle") }
     ]
     readonly property bool ready: !!card && !!Games.find(card.id)
@@ -105,11 +106,13 @@ Item {
         Store.runs(facts?.runs ? facts : card),
         card.reason
     ].filter(n => n)
+    function detail(game) { card = game; Store.check(game.appid); show("game") }
+    onChosenChanged: if (chosen?.coming) Store.scene(chosen)
     function answer(said) {
         if (said === "home") go("home")
         else if (said === "play") play()
         else if (said === "page") { Sound.play("select"); Service.send("store " + library.game.appid) }
-        else if (said === "card") { card = library.game; Store.check(card.appid); show("game") }
+        else if (said === "card") detail(library.game)
         else if (said === "shot") { Sound.play("select"); over = "shot" }
         else Sound.play(said)
     }
@@ -138,8 +141,8 @@ Item {
         if (view === "shelf") return answer(library.act(what))
         const last = Games.row.length - (more ? 0 : 1)
         if (what === "back") Service.send("toggle")
-        else if (what === "library") { library.enter(Math.max(0, Math.min(sel, Games.all.length - 1))); go("shelf") }
-        else if (what === "go") chosen ? play() : more && act("library")
+        else if (what === "library") { const at = Games.all.findIndex(g => g.id === chosen?.id); library.enter(at < 0 ? Math.max(0, Math.min(sel, Games.all.length - 1)) : at); go("shelf") }
+        else if (what === "go") chosen?.coming ? detail(chosen) : chosen ? play() : more && act("library")
         else if (what === "left" || what === "right") {
             const next = sel + (what === "left" ? -1 : 1)
             if (next < 0 || next > last) { bump = next < 0 ? -0.16 : 0.16; rebound.restart(); return Sound.play("edge") }
@@ -169,14 +172,14 @@ Item {
     Connections { target: Pad; function onAction(what) { root.act(what) } }
     Connections {
         target: Games
-        function onAllChanged() {
+        function onRowChanged() {
             const at = Games.row.findIndex(g => g.id === root.mark)
             root.stay = ""
-            root.sel = at < 0 ? Math.min(root.sel, Math.max(0, Games.row.length - 1)) : at
+            root.sel = root.end ? Games.row.length : at < 0 ? Math.min(root.sel, Math.max(0, Games.row.length - 1)) : at
             library.index = Math.min(library.index, Math.max(0, Games.all.length - 1))
         }
     }
-    onSelChanged: mark = Games.row[sel]?.id ?? ""
+    onSelChanged: { mark = Games.row[sel]?.id ?? ""; end = more && sel > 0 && sel === Games.row.length }
     Connections {
         target: Service
         function onPhaseChanged() {
@@ -275,6 +278,7 @@ Item {
         readonly property int near: Math.round(words.value)
         readonly property real clear: 1 - Theme.soften(Math.abs(words.value - near) * 2.2)
         id: line
+        readonly property var game: Games.row[near] ?? null
         opacity: root.home * Theme.soften(Games.row.length - words.value)
         visible: opacity > 0.002
         Rectangle {
@@ -289,7 +293,7 @@ Item {
                 Glyph { action: "go"; ink: Theme.ink; anchors.verticalCenter: parent.verticalCenter }
                 Text {
                     anchors.verticalCenter: parent.verticalCenter
-                    text: "Play"
+                    text: line.game?.coming ? "Details" : "Play"
                     color: Theme.ink
                     font { family: Theme.face; weight: Font.Bold; variableAxes: Theme.weigh(Font.Bold); pixelSize: 26 }
                 }
@@ -299,7 +303,7 @@ Item {
         }
         Text {
             anchors.verticalCenter: parent.verticalCenter
-            text: Service.phase === "failed" ? Service.title + " didn't start: " + Service.reason : Games.when(Games.row[line.near])
+            text: Service.phase === "failed" ? Service.title + " didn't start: " + Service.reason : line.game?.coming ? Store.progress(line.game.appid) : Games.when(line.game)
             opacity: line.clear
             color: Service.phase === "failed" ? Theme.warn : Theme.text
             font { family: Theme.face; weight: Font.Medium; variableAxes: Theme.weigh(Font.Medium); pixelSize: 24 }
@@ -307,8 +311,8 @@ Item {
         Text {
             anchors.verticalCenter: parent.verticalCenter
             opacity: line.clear
-            visible: !!Games.row[line.near]?.fps && Service.phase !== "failed"
-            text: "Runs at " + Math.round(Games.row[line.near]?.fps ?? 0) + " FPS"
+            visible: !!line.game?.fps && Service.phase !== "failed"
+            text: "Runs at " + Math.round(line.game?.fps ?? 0) + " FPS"
             color: Theme.soft
             font { family: Theme.face; weight: Font.Medium; variableAxes: Theme.weigh(Font.Medium); pixelSize: 24 }
         }
@@ -441,7 +445,7 @@ Item {
     }
     Column {
         anchors.centerIn: parent
-        visible: Games.loaded && Games.all.length === 0 && root.view === "home"
+        visible: Games.loaded && Games.row.length === 0 && root.view === "home"
         spacing: 14
         Text {
             anchors.horizontalCenter: parent.horizontalCenter

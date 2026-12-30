@@ -19,6 +19,8 @@ Singleton {
     property bool broken: false
     readonly property var active: Object.keys(jobs).filter(a => jobs[a].state !== "failed")
     readonly property var family: owned.filter(g => g.owner === "family").map(g => g.id)
+    readonly property string arriving: active.filter(a => jobs[a].state !== "waiting").join()
+    readonly property var coming: arriving.split(",").map(a => owned.find(g => g.appid == a)).filter(g => g && !Games.find(g.id)).map(g => Object.assign({}, g, { coming: true }))
     readonly property var idle: owned.filter(g => !g.installed && !Games.find(g.id)).sort((a, b) => a.name.localeCompare(b.name))
     readonly property var best: picks.map(p => (Object.assign({}, idle.find(g => g.appid === p.appid), p))).filter(p => p.minutes !== undefined)
     readonly property int today: Math.floor(clock.date.getTime() / 60000) * 60
@@ -54,7 +56,7 @@ Singleton {
     function cap(text) { return text ? text[0].toUpperCase() + text.slice(1) : "" }
     function progress(appid) {
         const job = jobs[appid]
-        return !job ? "" : job.state === "downloading" ? "Downloading, " + job.percent + "%" : job.state === "failed" ? cap(job.reason) : "Confirm in Steam"
+        return !job ? "" : job.state === "downloading" ? "Downloading, " + job.percent + "%" : job.state === "installed" ? "Almost ready" : job.state === "failed" ? cap(job.reason) : "Confirm in Steam"
     }
     function want(games) {
         const now = Date.now(), fresh = games.filter(g => g?.appid && !Games.art[g.id]?.cover && now - (asked[g.id] ?? 0) > 600000)
@@ -93,7 +95,11 @@ Singleton {
         if (stale && Settings.live) finder.running = true
     }
 
+    onComingChanged: { want(coming); if (coming.length) scene(coming[0]) }
     onOffersChanged: if (looking) want(offers)
+    function settle(all) { for (const a in jobs) if (jobs[a].state === "installed" && (all || Games.find("steam-" + a))) set(a, null) }
+    Connections { target: Games; function onAllChanged() { root.settle(false) } }
+    Connections { target: Service; function onOpened() { root.settle(true) } function onAwakeChanged() { if (Service.awake && Settings.live) ongoing.running = true } }
     Process {
         id: load
         running: true
@@ -138,7 +144,7 @@ Singleton {
                     if (now.state === "installed") {
                         root.news = (root.owned.find(g => g.appid == job.modelData)?.name ?? "Your game") + " is ready to play"
                         fade.restart()
-                        root.set(job.modelData, null)
+                        root.set(job.modelData, { state: "installed", percent: 100, seen: true })
                         Games.sync()
                     } else if (now.state === "failed" && job.seen && root.jobs[job.modelData]?.state === "waiting") root.set(job.modelData, null)
                     else root.set(job.modelData, { state: now.state, percent: now.percent ?? 0, reason: now.reason ?? "", seen: true })

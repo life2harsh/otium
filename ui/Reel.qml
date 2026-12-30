@@ -55,7 +55,7 @@ Item {
             anchors.fill: parent
             columns: 2
             Repeater {
-                model: Games.all.slice(4).concat(Store.best).slice(0, 4)
+                model: Games.all.filter(g => !Games.row.includes(g)).concat(Store.best).slice(0, 4)
                 Image {
                     required property var modelData
                     width: rest.width / 2
