@@ -2,46 +2,52 @@
 
 F7 game mode: a full-screen game interface that covers the desktop until F7 is pressed again. Work windows keep running, out of sight.
 
-## Requirements
-- [niri](https://github.com/YaLTeR/niri) 26.04 or newer. Other desktops won't work: the mode is built on niri's workspaces and rules.
-- Quickshell (`qs`), Qt 6 Multimedia, a recent Python 3, `jq`, `socat`, systemd user services
-- Steam, for Steam games, the uninstalled list and deals
-- Optional: Pillow (colours from game art), noctalia (hides the bar's pop-ups and turns on Do Not Disturb)
-- Only for setting up downloaded games: `umu-launcher`, Proton, gamescope, bubblewrap, bsdtar, MangoHud and Claude Code
+## What is supported
+- **Works:** [niri](https://github.com/YaLTeR/niri) 26.04 or newer with Quickshell, on any distro with systemd user services.
+- **Not yet:** other desktops and window managers, more than one monitor, distros without `/usr` (NixOS, Guix), kernel anti-cheat games.
+- **Tested on:** one laptop with CachyOS, Intel Iris Xe and one 1080p screen. Flatpak and Snap Steam, and other graphics cards, are handled in the code but have not been tried on real machines.
 
-Tested on one laptop only: CachyOS, Intel Iris Xe, one 1080p screen.
+## What it needs
+| For | Packages |
+|---|---|
+| Game mode | niri, Quickshell (`qs`), Qt 6 Multimedia, Python 3.10+, `jq`, `socat`, `gdbus` (glib2) |
+| Steam games, installs, deals | Steam, native, Flatpak or Snap. Without it, other games still show |
+| "Runs well" labels | `lspci` (pciutils) |
+| Colours from game art | Pillow, optional |
+| Do Not Disturb during games | noctalia, optional |
+| Setting up downloaded games | `umu-launcher` and Proton installed system-wide, gamescope, bubblewrap 0.11+, bsdtar, MangoHud, `notify-send`, zenity, Claude Code |
 
 ## Install
-Nothing here needs root. From the folder you downloaded:
+Nothing here needs root. Put this folder where it should stay, then run:
 
-    cp -r . ~/arcade
-    mkdir -p ~/.config/systemd/user ~/.config/niri/cfg
-    ln -s ~/arcade/setup/arcade.service ~/arcade/setup/arcade-watch.path ~/arcade/setup/arcade-watch.service ~/.config/systemd/user/
-    cp ~/arcade/store/arcade-deals.* ~/.config/systemd/user/
-    sed "s#HOME#$HOME#" ~/arcade/setup/arcade.kdl > ~/.config/niri/cfg/arcade.kdl
+    setup/install
+    bin/arcade-sync; bin/arcade-owned && bin/arcade-deals
 
-Add two lines at the end of `~/.config/niri/config.kdl`, with your own user id (`id -u`) in place of 1000:
-
-    include "./cfg/arcade.kdl"
-    include optional=true "/run/user/1000/arcade.kdl"
-
-Then check and start:
-
-    niri validate
-    ~/arcade/bin/arcade-sync; ~/arcade/bin/arcade-owned; ~/arcade/bin/arcade-deals
-    systemctl --user daemon-reload
-    systemctl --user enable --now arcade arcade-watch.path
+`setup/install` writes the systemd units and `~/.config/niri/cfg/arcade.kdl`, then prints the two lines to add to niri's config and the command that turns game mode on. Run it again after moving the folder, or after changing your Downloads folder or Steam libraries.
 
 Press F7. To use another key, change it in `~/.config/niri/cfg/arcade.kdl`.
 
 ## Use
 - **F7** enters and leaves. A running game stays alive when you leave, and F7 returns to it.
-- Home shows what you play. **Library** has three rooms: Installed, Not installed and Deals. Controls are in `ui/README.md`.
-- Install hands the game to Steam, which asks before it downloads. Deals open the game's Steam page; buying is always done by you there. Close Steam's window, or press F7 twice, to come back.
+- Home shows what you play. **Library** has four rooms: Installed, Not installed, Deals and Screenshots. Controls are in `ui/README.md`.
+- Install hands the game to Steam, and Deals open the game's Steam page. Close Steam's window, or press F7 twice, to come back.
 - While a game starts, **S** brings the Steam window here, for dialogs that need an answer.
-- `arcade-setup "<archive or request>"` sets up a downloaded game. New archives in Downloads also raise a "Set up" pop-up; nothing is unpacked before a yes.
+- `arcade-setup "<archive or request>"` sets up a downloaded game. New archives in Downloads also raise a "Set up" pop-up.
 - `~/.config/arcade/names.json` corrects a name: `{"steam-367520": "Hollow Knight"}`. `~/.config/arcade/env` can hold `STEAMGRIDDB_KEY=...` for covers of non-Steam games.
-- `NAME` holds the name shown on screen.
+
+## Settings for your machine
+`~/.config/arcade/machine.json`, only needed when something is detected wrongly:
+
+    {"steam": "~/games/Steam", "ram_gb": 16, "gpu": 3, "proton": "~/.local/share/Steam/compatibilitytools.d/GE-Proton10-1"}
+
+`gpu` is 1 for old built-in graphics, 2 for newer ones such as Iris Xe or Radeon 680M, 3 for a GTX 1060 and similar, 4 for RTX and RX 5000 or newer. With an unknown card, games say "Might run" rather than "Too heavy".
+
+`~/.config/arcade/hook` is an optional program for your own bar or desktop. It is called with `enter`, `leave` or `queue` (F7 pressed on the lock screen) and has 4 seconds.
+
+## Lock screen
+F7 does nothing while the screen is locked. To let F7 on the lock screen open game mode after you unlock, add `allow-when-locked=true` after `F7` in `~/.config/niri/cfg/arcade.kdl`. Pressing it again cancels.
+
+Game mode never opens behind the lock. niri itself reports the lock to logind (`LockedHint`), so this covers lockers that use the standard session-lock protocol, such as swaylock and hyprlock, though neither has been tried yet. It needs niri to run in a logind session, as `niri-session` and login managers do. A locker that only draws a full-screen window is not covered. One that holds a `flock` on `$XDG_RUNTIME_DIR/nothing-lock.lock` counts as locked too.
 
 ## How it works
 | Part | Job |
@@ -50,8 +56,9 @@ Press F7. To use another key, change it in `~/.config/niri/cfg/arcade.kdl`.
 | `bin/arcade-toggle` | What F7 runs; restarts the service if it is down |
 | `bin/arcade-launch <id>` | Starts a game and logs the session |
 | `bin/arcade-sync` | Steam library and covers into `~/.local/share/arcade/games.d` |
-| `bin/arcade-watch` | Notices new games, run by `arcade-watch.path` |
+| `bin/arcade-watch` | Notices new games, run by `arcade-watch.path`. `--init` marks today's downloads as seen, `--unit` prints the path unit |
 | `bin/arcade-owned`, `arcade-install`, `arcade-deals` | Uninstalled games, installs and deals; see `store/README.md` |
+| `bin/arcade-shots` | Lists Steam screenshots; copies, shows or trashes one |
 | `bin/arcade-setup`, `setup/arcade-step` | Setup agent and the only actions it has. Its instructions: `setup/RECIPE.md`, `setup/LESSONS.md` |
 | `bin/arcade-sandbox` | Hides the home folder, session bus and network from games it sets up |
 
@@ -60,7 +67,7 @@ While the mode is on, temporary niri rules live in `$XDG_RUNTIME_DIR/arcade.kdl`
 ## Changing the UI
 Edit `ui`, then `systemctl --user restart arcade`. The UI is a Quickshell config that connects to the socket in `$ARCADE_SOCK`.
 
-It sends one line each: `screen` (once, on connect), `play <id>`, `steam`, `store <appid>` (open that Steam page here), `toggle`.
+It sends one line each (`play`, `steam` and `store` are refused while locked): `screen` (once, on connect), `play <id>`, `steam`, `store <appid>` (open that Steam page here), `toggle`.
 
 It receives one JSON object per line:
 - `up`: show the full-screen cover
@@ -73,14 +80,16 @@ It receives one JSON object per line:
 ## Launch state
 `$XDG_RUNTIME_DIR/arcade-game.json`, replaced atomically on each change:
 
-    {"state": "starting", "id": "steam-367520", "name": "Hollow Knight", "reason": "", "queued": false}
+    {"state": "starting", "id": "steam-367520", "name": "Hollow Knight", "reason": "", "queued": false, "locked": false}
 
 `state` is `idle`, `starting`, `running`, `exited` or `failed`. `reason` is set only for `failed`. `exited` and `failed` stay until the next launch.
 
 `queued` is true from F7 on the lock screen until the unlock, or until a second F7 cancels it. The cover is already up behind the lock by then, so unlocking opens straight into game mode. F7 on the lock screen while game mode is on does the reverse.
 
+`locked` is true while the screen is locked, updated as it happens. Ignore controllers then.
+
 ## Session log
-`~/.local/share/arcade/sessions.jsonl`, one line per session of a minute or more, kept on this laptop. FPS comes from MangoHud, so it is null for Steam games unless `MANGOHUD=1 %command%` is in their launch options.
+`~/.local/share/arcade/sessions.jsonl`, one line per session of a minute or more, kept on your computer. FPS comes from MangoHud, so it is null for Steam games unless `MANGOHUD=1 %command%` is in their launch options.
 
 ## Turn off
     systemctl --user disable --now arcade arcade-watch.path
@@ -89,18 +98,14 @@ It receives one JSON object per line:
     systemctl --user disable --now arcade arcade-watch.path arcade-deals.timer
     rm ~/.config/systemd/user/arcade{.service,-watch.path,-watch.service,-deals.service,-deals.timer} ~/.config/niri/cfg/arcade.kdl
 
-1. Remove the two `arcade.kdl` lines from `~/.config/niri/config.kdl`.
-2. If you use the game look for the lock screen, put your own lock back first; it borrows its font from here.
-3. Delete `~/arcade`, `~/.local/share/arcade`, `~/.config/arcade` and `~/.cache/arcade-store`. Games stay where they are.
-
-## Extras that are not included
-On the laptop this was built on, the bar slides away through an `island` IPC call to a separate Quickshell config, and the lock screen shows the current game. Both are personal and optional. Without them, the full-screen cover still hides the bar, and F7 on another lock screen opens game mode without waiting, behind the lock.
+1. Remove the two `arcade.kdl` lines from niri's `config.kdl`.
+2. Delete this folder, `~/.local/share/arcade`, `~/.config/arcade` and `~/.cache/arcade-store`. Games stay where they are.
 
 ## Limits
 - A work app that uses X11 and opens a window during a game may be taken for part of the game.
-- Only tested with one monitor, one laptop and an Xbox-style controller.
-- Deals are written for prices in rupees; `country` in `~/.config/arcade/deals.json` changes the store, but the ₹ sign stays.
-- "Should run well" is a rule of thumb from Steam Deck ratings and minimum requirements, not a promise.
+- Only tested with an Xbox-style controller.
+- For deals outside India, set `country` and `max_total` (in your currency) in `~/.config/arcade/deals.json`.
+- "Runs well" is a rule of thumb from Steam Deck ratings and minimum requirements.
 - Steam's local files don't say who owns an uninstalled game, so family-shared ones are marked only once installed.
-- Steam must be signed in for installs and store pages, and its windows look like Steam.
-- The sandbox is a container, not a virtual machine: games can still reach audio, the GPU, input devices and system files. Kernel anti-cheat games will not run.
+- Steam must be signed in for installs and store pages.
+- The sandbox is a container, not a virtual machine: games can still reach audio, the GPU, input devices and system files.

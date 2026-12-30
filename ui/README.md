@@ -13,19 +13,22 @@ The full-screen game screen for Arcade. The game you played last fills the room;
 | Search | X | Square | / |
 | Options | Menu | Options | O |
 
-The mouse works everywhere too. Hints follow whatever you used last. Controllers can be plugged in at any time and are ignored while a game runs.
+The mouse works everywhere too. Hints follow whatever you used last. Controllers can be plugged in at any time and are ignored while a game runs or the session is locked.
 
 ## What it shows
 - The row holds four games: the ones played in the last 60 days, newest first, then ones you haven't touched for longest. Everything else is in Library.
-- Library has three rooms. **Installed** is every game here. **Not installed** starts with a few you would probably like, and "Browse all" opens the full list with search. **Deals** has single games, sets and a waiting list; ended offers disappear.
-- Install shows the size, free space and whether the game should run, then hands over to Steam.
-- Options has music, sounds, sound style (Felt, Wood or Cushion), mute, reduced motion, and "Finished", which moves a game to the end.
+- Library has four rooms. **Installed** is every game here. **Not installed** starts with a few you would probably like, and "Browse all" opens the full list with search. **Deals** has single games, sets and a waiting list; ended offers disappear. Prices use the `currency` in `deals.json`. **Screenshots** has the ones Steam took, newest first and grouped by game.
+- Install shows the size, free space and whether the game should run. A download's progress shows on its game, or at the bottom left while another game is selected.
+- A screenshot can be copied, shown in its folder, used as the background or moved to the system trash. `../bin/arcade-shots` does this; it never edits Steam's own list, so a deleted one can stay listed in Steam.
+- The background follows the selected game. A game whose art hasn't arrived gets a drawn scene in its cover's colours. Options can fix one wallpaper instead: art from your games, or a picture from your Pictures folder or a folder directly inside it (newest 100).
+- Options has the background, music, sounds, sound style (Felt, Wood or Cushion), mute, reduced motion, and "Finished", which moves a game to the end.
 - Settings are kept in `~/.config/arcade/ui.json` and `finished.json`.
 
 ## Game art
 `art.py` runs when the screen opens and fetches what is missing into `~/.local/share/arcade/art`. Order: your own file, Steam's servers, Steam's local cache, then SteamGridDB if `STEAMGRIDDB_KEY` is in `~/.config/arcade/env`. Games with no art get a drawn dusk scene coloured from their name.
 
 - Own art: put `hero`, `logo` or `cover` (`.png` or `.jpg`) in `~/.config/arcade/art/<game id>/`
+- Background art for games that aren't installed is fetched once, when you first stop on one
 - Wrong match: `~/.config/arcade/art.json`, for example `{"gta-vice-city": 12110}` with the Steam app id
 - `python3 art.py --force` fetches everything again
 
@@ -44,7 +47,9 @@ It connects to the socket in `$ARCADE_SOCK`; the messages are described in `../R
 |---|---|
 | `shell.qml`, `Stage.qml`, `Preview.qml` | Full-screen panel, scaling, test window |
 | `Console.qml` | Home, starting screen and all actions |
-| `Reel.qml`, `Shelf.qml`, `Library.qml` | Home row, cover grid, the three rooms |
+| `Reel.qml`, `Shelf.qml`, `Library.qml` | Home row, cover grid, the four rooms |
+| `Heading.qml`, `Gallery.qml` | Room title, grid of wide pictures |
+| `Shots.qml` | Screenshots and wallpaper pictures |
 | `Ledger.qml`, `Letters.qml`, `Sheet.qml` | Long lists, on-screen keys, side sheet |
 | `Store.qml` | Uninstalled games, installs and deals |
 | `Glide.qml` | The spring behind all movement |
