@@ -14,7 +14,7 @@ Data for the F7 game mode: owned Steam games and deals.
 Without enough play time to learn from, deals are popular, well-reviewed games.
 
 ## Run labels
-Each game has `runs` (the label), `verdict` (the short text: "Runs well", "Might run", "Too heavy", "Might not work") and `detail` (why). Memory and graphics card are read from the machine; see `machine.json` in `../README.md`.
+Each game has `runs` (the label), `verdict` (the short text: "Runs well", "Might run", "Too heavy", "Might not work") and `detail` (why). Memory and graphics card are read from the machine; see `machine.json` in `../docs/GUIDE.md`.
 
 - `measured`: average FPS from `sessions.jsonl` for that exact game
 - `likely`: works on Steam Deck or has a Linux version, and asks for an old or modest graphics card
