@@ -1,6 +1,10 @@
 # Otium
 
-F7 game mode: a full-screen game interface that covers the desktop until F7 is pressed again. Work windows keep running, out of sight.
+Otium, game mode for Linux.
+
+Press F7 and a full-screen game interface covers the desktop. Press it again and your work is where you left it, still running.
+
+Say it "oh-tee-um". It is Latin for leisure, time away from work.
 
 ## What is supported
 - **Works:** [niri](https://github.com/YaLTeR/niri) 26.04 or newer with Quickshell, on any distro with systemd user services.
