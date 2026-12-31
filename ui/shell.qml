@@ -15,7 +15,7 @@ ShellRoot {
             color: "black"
             anchors { top: true; bottom: true; left: true; right: true }
             exclusionMode: ExclusionMode.Ignore
-            WlrLayershell.namespace: "arcade"
+            WlrLayershell.namespace: "otium"
             WlrLayershell.layer: Service.front || !main ? WlrLayer.Overlay : WlrLayer.Bottom
             WlrLayershell.keyboardFocus: Service.front && main ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
             Loader { anchors.fill: parent; active: panel.main; focus: true; sourceComponent: Stage {} }

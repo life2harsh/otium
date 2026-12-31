@@ -75,4 +75,4 @@ elif len(sys.argv) == 3 and sys.argv[1] in ("copy", "show", "trash"):
     except (OSError, subprocess.CalledProcessError) as problem:
         sys.exit(str(problem))
 else:
-    sys.exit("usage: arcade-shots list | copy|show|trash <file>")
+    sys.exit("usage: otium-shots list | copy|show|trash <file>")

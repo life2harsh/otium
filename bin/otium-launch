@@ -2,15 +2,15 @@
 import fcntl, json, os, subprocess, sys, tempfile, threading, time
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "store"))
-from arcade_fps import frames, hud
+from otium_fps import frames, hud
 from steamdata import START_LIMIT, steam_pid
 
-DATA = Path.home() / ".local/share/arcade"
+DATA = Path.home() / ".local/share/otium"
 RUN = Path(os.environ["XDG_RUNTIME_DIR"])
 gid = Path(sys.argv[1]).name
 path = DATA / f"games.d/{gid}.json"
 game = json.loads(path.read_text())
-lock = open(RUN / f"arcade-{gid}.lock", "w")
+lock = open(RUN / f"otium-{gid}.lock", "w")
 try:
     fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
 except BlockingIOError:
@@ -53,8 +53,8 @@ else:
         except Exception as error:
             print("no FPS:", error)
 stop.set()
-if not (RUN / "arcade.json").exists():
-    subprocess.run(["niri", "msg", "action", "unset-workspace-name", "arcade"], stderr=subprocess.DEVNULL)
+if not (RUN / "otium.json").exists():
+    subprocess.run(["niri", "msg", "action", "unset-workspace-name", "otium"], stderr=subprocess.DEVNULL)
 minutes = round((time.time() - start) / 60, 1)
 if minutes >= 1:
     with open(DATA / "sessions.jsonl", "a") as f:

@@ -19,7 +19,7 @@ WANTED = dict(hero=("library_hero_2x.jpg", "library_hero.jpg"), logo=("logo_2x.p
 
 def fetch(url, headers={}):
     try:
-        request = urllib.request.Request(url, headers={"User-Agent": "arcade", **headers})
+        request = urllib.request.Request(url, headers={"User-Agent": "otium", **headers})
         with urllib.request.urlopen(request, timeout=8) as reply:
             return reply.read()
     except (OSError, ValueError):

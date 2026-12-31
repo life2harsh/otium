@@ -1,4 +1,4 @@
-# Arcade
+# Otium
 
 F7 game mode: a full-screen game interface that covers the desktop until F7 is pressed again. Work windows keep running, out of sight.
 
@@ -21,54 +21,54 @@ F7 game mode: a full-screen game interface that covers the desktop until F7 is p
 Nothing here needs root. Put this folder where it should stay, then run:
 
     setup/install
-    bin/arcade-sync; bin/arcade-owned && bin/arcade-deals
+    bin/otium-sync; bin/otium-owned && bin/otium-deals
 
-`setup/install` writes the systemd units and `~/.config/niri/cfg/arcade.kdl`, then prints the two lines to add to niri's config and the command that turns game mode on. Run it again after moving the folder, or after changing your Downloads folder or Steam libraries.
+`setup/install` writes the systemd units and `~/.config/niri/cfg/otium.kdl`, then prints the two lines to add to niri's config and the command that turns game mode on. Run it again after moving the folder, or after changing your Downloads folder or Steam libraries.
 
-Press F7. To use another key, change it in `~/.config/niri/cfg/arcade.kdl`.
+Press F7. To use another key, change it in `~/.config/niri/cfg/otium.kdl`.
 
 ## Use
 - **F7** enters and leaves. A running game stays alive when you leave, and F7 returns to it.
 - Home shows what you play, and anything that is downloading. Steam steps aside by itself once a download starts.
 - **Library** has four rooms: Installed, Not installed, Deals and Screenshots. Controls are in `ui/README.md`.
-- Options has Uninstall for the selected game. Steam asks you to confirm; games set up by `arcade-setup` go to the trash and keep their saves. Running or downloading games, and folders Arcade did not make, are refused.
+- Options has Uninstall for the selected game. Steam asks you to confirm; games set up by `otium-setup` go to the trash and keep their saves. Running or downloading games, and folders Otium did not make, are refused.
 - Install hands the game to Steam, and Deals open the game's Steam page. Close Steam's window, or press F7 twice, to come back.
 - While a game starts, **S** brings the Steam window here, for dialogs that need an answer.
-- `arcade-setup "<archive or request>"` sets up a downloaded game. New archives in Downloads also raise a "Set up" pop-up.
-- `~/.config/arcade/names.json` corrects a name: `{"steam-367520": "Hollow Knight"}`. `~/.config/arcade/env` can hold `STEAMGRIDDB_KEY=...` for covers of non-Steam games.
+- `otium-setup "<archive or request>"` sets up a downloaded game. New archives in Downloads also raise a "Set up" pop-up.
+- `~/.config/otium/names.json` corrects a name: `{"steam-367520": "Hollow Knight"}`. `~/.config/otium/env` can hold `STEAMGRIDDB_KEY=...` for covers of non-Steam games.
 
 ## Settings for your machine
-`~/.config/arcade/machine.json`, only needed when something is detected wrongly:
+`~/.config/otium/machine.json`, only needed when something is detected wrongly:
 
     {"steam": "~/games/Steam", "ram_gb": 16, "gpu": 3, "proton": "~/.local/share/Steam/compatibilitytools.d/GE-Proton10-1"}
 
 `gpu` is 1 for old built-in graphics, 2 for newer ones such as Iris Xe or Radeon 680M, 3 for a GTX 1060 and similar, 4 for RTX and RX 5000 or newer. With an unknown card, games say "Might run" rather than "Too heavy".
 
-`~/.config/arcade/hook` is an optional program for your own bar or desktop. It is called with `enter`, `leave` or `queue` (F7 pressed on the lock screen) and has 4 seconds.
+`~/.config/otium/hook` is an optional program for your own bar or desktop. It is called with `enter`, `leave` or `queue` (F7 pressed on the lock screen) and has 4 seconds.
 
 ## Lock screen
-F7 does nothing while the screen is locked. To let F7 on the lock screen open game mode after you unlock, add `allow-when-locked=true` after `F7` in `~/.config/niri/cfg/arcade.kdl`. Pressing it again cancels.
+F7 does nothing while the screen is locked. To let F7 on the lock screen open game mode after you unlock, add `allow-when-locked=true` after `F7` in `~/.config/niri/cfg/otium.kdl`. Pressing it again cancels.
 
 Game mode never opens behind the lock. niri itself reports the lock to logind (`LockedHint`), so this covers lockers that use the standard session-lock protocol, such as swaylock and hyprlock, though neither has been tried yet. It needs niri to run in a logind session, as `niri-session` and login managers do. A locker that only draws a full-screen window is not covered. One that holds a `flock` on `$XDG_RUNTIME_DIR/nothing-lock.lock` counts as locked too.
 
 ## How it works
 | Part | Job |
 |---|---|
-| `bin/arcade-mode` | Service `arcade`. Runs the UI, follows niri, keeps games on workspace `arcade` and work on its own workspaces |
-| `bin/arcade-toggle` | What F7 runs; restarts the service if it is down |
-| `bin/arcade-launch <id>` | Starts a game and logs the session |
-| `bin/arcade-sync` | Steam library and covers into `~/.local/share/arcade/games.d` |
-| `bin/arcade-watch` | Notices new games, run by `arcade-watch.path`. `--init` marks today's downloads as seen, `--unit` prints the path unit |
-| `bin/arcade-owned`, `arcade-install`, `arcade-deals` | Uninstalled games, installs and deals; see `store/README.md` |
-| `bin/arcade-remove` | Uninstalls a game: Steam games through Steam, others to the trash |
-| `bin/arcade-shots` | Lists Steam screenshots; copies, shows or trashes one |
-| `bin/arcade-setup`, `setup/arcade-step` | Setup agent and the only actions it has. Its instructions: `setup/RECIPE.md`, `setup/LESSONS.md` |
-| `bin/arcade-sandbox` | Hides the home folder, session bus and network from games it sets up |
+| `bin/otium-mode` | Service `otium`. Runs the UI, follows niri, keeps games on workspace `otium` and work on its own workspaces |
+| `bin/otium-toggle` | What F7 runs; restarts the service if it is down |
+| `bin/otium-launch <id>` | Starts a game and logs the session |
+| `bin/otium-sync` | Steam library and covers into `~/.local/share/otium/games.d` |
+| `bin/otium-watch` | Notices new games, run by `otium-watch.path`. `--init` marks today's downloads as seen, `--unit` prints the path unit |
+| `bin/otium-owned`, `otium-install`, `otium-deals` | Uninstalled games, installs and deals; see `store/README.md` |
+| `bin/otium-remove` | Uninstalls a game: Steam games through Steam, others to the trash |
+| `bin/otium-shots` | Lists Steam screenshots; copies, shows or trashes one |
+| `bin/otium-setup`, `setup/otium-step` | Setup agent and the only actions it has. Its instructions: `setup/RECIPE.md`, `setup/LESSONS.md` |
+| `bin/otium-sandbox` | Hides the home folder, session bus and network from games it sets up |
 
-While the mode is on, temporary niri rules live in `$XDG_RUNTIME_DIR/arcade.kdl`: window shortcuts, the hot corner and window self-activation are off. Leaving, or a crash, removes them and brings back the bar and notifications. `arcade-mode --restore` does that by hand.
+While the mode is on, temporary niri rules live in `$XDG_RUNTIME_DIR/otium.kdl`: window shortcuts, the hot corner and window self-activation are off. Leaving, or a crash, removes them and brings back the bar and notifications. `otium-mode --restore` does that by hand.
 
 ## Changing the UI
-Edit `ui`, then `systemctl --user restart arcade`. The UI is a Quickshell config that connects to the socket in `$ARCADE_SOCK`.
+Edit `ui`, then `systemctl --user restart otium`. The UI is a Quickshell config that connects to the socket in `$OTIUM_SOCK`.
 
 It sends one line each (`play`, `steam` and `store` are refused while locked): `screen` (once, on connect), `play <id>`, `steam`, `store <appid>` (open that Steam page here), `toggle`.
 
@@ -81,7 +81,7 @@ It receives one JSON object per line:
 - `game`: the launch state below
 
 ## Launch state
-`$XDG_RUNTIME_DIR/arcade-game.json`, replaced atomically on each change:
+`$XDG_RUNTIME_DIR/otium-game.json`, replaced atomically on each change:
 
     {"state": "starting", "id": "steam-367520", "name": "Hollow Knight", "reason": "", "queued": false, "locked": false}
 
@@ -92,22 +92,22 @@ It receives one JSON object per line:
 `locked` is true while the screen is locked, updated as it happens. Ignore controllers then.
 
 ## Session log
-`~/.local/share/arcade/sessions.jsonl`, one line per session of a minute or more, kept on your computer. FPS comes from MangoHud, so it is null for Steam games unless `MANGOHUD=1 %command%` is in their launch options.
+`~/.local/share/otium/sessions.jsonl`, one line per session of a minute or more, kept on your computer. FPS comes from MangoHud, so it is null for Steam games unless `MANGOHUD=1 %command%` is in their launch options.
 
 ## Turn off
-    systemctl --user disable --now arcade arcade-watch.path
+    systemctl --user disable --now otium otium-watch.path
 
 ## Uninstall
-    systemctl --user disable --now arcade arcade-watch.path arcade-deals.timer
-    rm ~/.config/systemd/user/arcade{.service,-watch.path,-watch.service,-deals.service,-deals.timer} ~/.config/niri/cfg/arcade.kdl
+    systemctl --user disable --now otium otium-watch.path otium-deals.timer
+    rm ~/.config/systemd/user/otium{.service,-watch.path,-watch.service,-deals.service,-deals.timer} ~/.config/niri/cfg/otium.kdl
 
-1. Remove the two `arcade.kdl` lines from niri's `config.kdl`.
-2. Delete this folder, `~/.local/share/arcade`, `~/.config/arcade` and `~/.cache/arcade-store`. Games stay where they are.
+1. Remove the two `otium.kdl` lines from niri's `config.kdl`.
+2. Delete this folder, `~/.local/share/otium`, `~/.config/otium` and `~/.cache/otium-store`. Games stay where they are.
 
 ## Limits
 - A work app that uses X11 and opens a window during a game may be taken for part of the game.
 - Only tested with an Xbox-style controller.
-- For deals outside India, set `country` and `max_total` (in your currency) in `~/.config/arcade/deals.json`.
+- For deals outside India, set `country` and `max_total` (in your currency) in `~/.config/otium/deals.json`.
 - "Runs well" is a rule of thumb from Steam Deck ratings and minimum requirements.
 - Steam's local files don't say who owns an uninstalled game, so family-shared ones are marked only once installed.
 - Steam must be signed in for installs and store pages.

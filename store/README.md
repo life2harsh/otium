@@ -4,12 +4,12 @@ Data for the F7 game mode: owned Steam games and deals.
 
 | Command | Job |
 |---|---|
-| `arcade-owned` | Writes `~/.local/share/arcade/owned.json` from Steam's local files, plus names from the store |
-| `arcade-install <appid>` | Hands the install to Steam and prints progress as JSON lines. `--check` tests space only, on the library folder with the most room, `--status` prints the state once, `--watch` follows a download, `--active` lists downloads |
-| `arcade-deals` | Writes `~/.local/share/arcade/deals.json` and `picks.json`, the few uninstalled games shown first. `-v` shows the tags and games it matched from |
+| `otium-owned` | Writes `~/.local/share/otium/owned.json` from Steam's local files, plus names from the store |
+| `otium-install <appid>` | Hands the install to Steam and prints progress as JSON lines. `--check` tests space only, on the library folder with the most room, `--status` prints the state once, `--watch` follows a download, `--active` lists downloads |
+| `otium-deals` | Writes `~/.local/share/otium/deals.json` and `picks.json`, the few uninstalled games shown first. `-v` shows the tags and games it matched from |
 
 ## Rules
-`~/.config/arcade/deals.json`: `country`, `max_total` in that country's currency, `liked` (appid: weight), `bored_by`, `already_played`, `hidden`, review limits. Anything left out uses `deals.default.json`. Changes apply on the next run.
+`~/.config/otium/deals.json`: `country`, `max_total` in that country's currency, `liked` (appid: weight), `bored_by`, `already_played`, `hidden`, review limits. Anything left out uses `deals.default.json`. Changes apply on the next run.
 
 Without enough play time to learn from, deals are popular, well-reviewed games.
 
@@ -29,7 +29,7 @@ Each game has `runs` (the label), `verdict` (the short text: "Runs well", "Might
 `reason` is set, with an empty list, when Steam isn't set up or signed in. `owner` is `you` or `family` for installed games and null otherwise. Steam's local files list your own and Steam Family games together. `free` means a free licence.
 
 ## Sources
-Steam's public store and Web API, cached in `~/.cache/arcade-store` and refreshed at most every 20 hours. Only appids, tags and the country code are sent. `ITAD_KEY=` in `~/.config/arcade/env` adds the lowest past price as `lowest`; this has not been tested with a real key. ProtonDB is not used: its summaries have no published terms and its robots.txt refuses AI crawlers.
+Steam's public store and Web API, cached in `~/.cache/otium-store` and refreshed at most every 20 hours. Only appids, tags and the country code are sent. `ITAD_KEY=` in `~/.config/otium/env` adds the lowest past price as `lowest`; this has not been tested with a real key. ProtonDB is not used: its summaries have no published terms and its robots.txt refuses AI crawlers.
 
 ## Daily refresh (off by default)
-    systemctl --user enable --now arcade-deals.timer
+    systemctl --user enable --now otium-deals.timer

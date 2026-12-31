@@ -4,8 +4,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "store"))
 from steamdata import DATA, downloads, libraries, steam_root
 
-DIRS = [Path(p) for p in os.environ.get("ARCADE_WATCH_DIRS", str(downloads())).split(":")]
-STATE = Path(os.environ.get("ARCADE_STATE", DATA))
+DIRS = [Path(p) for p in os.environ.get("OTIUM_WATCH_DIRS", str(downloads())).split(":")]
+STATE = Path(os.environ.get("OTIUM_STATE", DATA))
 SEEN, STAMP = STATE / "seen.txt", STATE / "steam.stamp"
 BIN = Path(__file__).resolve().parent
 ARCHIVE = re.compile(r"\.(zip|rar|7z|iso|tar|tgz|tar\.(gz|xz|zst|bz2))$", re.I)
@@ -34,23 +34,23 @@ def is_game(p):
 
 
 def notify(p):
-    unit = f"arcade-ask-{hashlib.sha1(str(p).encode()).hexdigest()[:10]}"
-    subprocess.run(["systemd-run", "--user", "--collect", "-q", f"--unit={unit}", str(BIN / "arcade-watch"), "--ask", str(p)])
+    unit = f"otium-ask-{hashlib.sha1(str(p).encode()).hexdigest()[:10]}"
+    subprocess.run(["systemd-run", "--user", "--collect", "-q", f"--unit={unit}", str(BIN / "otium-watch"), "--ask", str(p)])
 
 
 def ask(p):
-    out = subprocess.run(["notify-send", "-a", "Arcade", "-u", "critical", "-A", "setup=Set up", "-A", "ignore=Ignore",
+    out = subprocess.run(["notify-send", "-a", "Otium", "-u", "critical", "-A", "setup=Set up", "-A", "ignore=Ignore",
                           "New game found", p.name], capture_output=True, text=True).stdout
     if out.strip() == "setup":
-        os.execv(BIN / "arcade-setup", ["arcade-setup", str(p)])
+        os.execv(BIN / "otium-setup", ["otium-setup", str(p)])
 
 
 def steam():
     files = sorted(f for library in libraries() for f in library.glob("steamapps/*.acf"))
     text = "".join(f.name + "".join(re.findall(r'"StateFlags".*', f.read_text(errors="replace"))) for f in files)
     now = hashlib.sha1(text.encode()).hexdigest()
-    if (not STAMP.exists() or STAMP.read_text() != now) and (BIN / "arcade-sync").exists():
-        if subprocess.run([BIN / "arcade-sync"]).returncode == 0:
+    if (not STAMP.exists() or STAMP.read_text() != now) and (BIN / "otium-sync").exists():
+        if subprocess.run([BIN / "otium-sync"]).returncode == 0:
             STAMP.write_text(now)
 
 
@@ -71,7 +71,7 @@ def scan():
 
 def unit():
     folders = [*DIRS, *(p / "steamapps" for p in libraries() or [steam_root()])]
-    print("[Unit]\nDescription=Arcade: notice new games\n\n[Path]")
+    print("[Unit]\nDescription=Otium: notice new games\n\n[Path]")
     print(*("PathChanged=" + str(p).replace("%", "%%") for p in folders), sep="\n")
     print("\n[Install]\nWantedBy=default.target")
 

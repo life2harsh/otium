@@ -1,9 +1,9 @@
 [Unit]
-Description=Arcade: check for new games
+Description=Otium: check for new games
 StartLimitIntervalSec=0
 
 [Service]
 Type=oneshot
-ExecStart=%h/arcade/bin/arcade-watch
+ExecStart=%h/otium/bin/otium-watch
 Nice=15
 IOSchedulingClass=idle

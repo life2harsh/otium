@@ -41,7 +41,7 @@ if "--active" in flags:
     print(json.dumps([a for a, m in manifests().items() if not int(m["StateFlags"]) & 4]))
     sys.exit()
 if len(args) != 1 or not args[0].isdigit():
-    sys.exit("usage: arcade-install [--check|--status|--watch] <appid> | --active")
+    sys.exit("usage: otium-install [--check|--status|--watch] <appid> | --active")
 app = int(args[0])
 game = next((g for g in read(DATA / "owned.json", {}).get("games", []) if g["appid"] == app), None)
 if not game:

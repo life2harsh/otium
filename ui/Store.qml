@@ -130,25 +130,25 @@ Singleton {
     }
     Process { id: art; onExited: { Games.refresh(); root.next() } }
     Process { id: painter; onExited: { Games.refresh(); root.scene(root.wish) } }
-    Process { id: finder; command: ["sh", "-c", 'nice "$1/arcade-owned" && nice "$1/arcade-deals"', "sh", Settings.bin]; onExited: code => { root.broken = code !== 0; load.running = true } }
+    Process { id: finder; command: ["sh", "-c", 'nice "$1/otium-owned" && nice "$1/otium-deals"', "sh", Settings.bin]; onExited: code => { root.broken = code !== 0; load.running = true } }
     readonly property bool failed: broken || !!trouble
     readonly property alias finding: finder.running
     readonly property alias checking: checker.running
     Process {
         id: checker
         property int app
-        command: ["timeout", "20", Settings.bin + "/arcade-install", "--check", app]
+        command: ["timeout", "20", Settings.bin + "/otium-install", "--check", app]
         stdout: SplitParser { onRead: line => root.checks = Object.assign({}, root.checks, { [checker.app]: JSON.parse(line) }) }
     }
     Process {
         id: scale
         property string id
-        command: [Settings.bin + "/arcade-remove", "--check", id]
+        command: [Settings.bin + "/otium-remove", "--check", id]
         stdout: SplitParser { onRead: line => { const said = JSON.parse(line); if (said.state === "ok") root.weight = Object.assign(said, { id: scale.id }) } }
     }
     Process {
         id: remover
-        command: [Settings.bin + "/arcade-remove", root.parting?.id ?? ""]
+        command: [Settings.bin + "/otium-remove", root.parting?.id ?? ""]
         stdout: SplitParser {
             onRead: line => {
                 const now = JSON.parse(line)
@@ -166,7 +166,7 @@ Singleton {
     Connections { target: Service; function onFrontChanged() { if (Service.front && remover.running) dropped.restart(); else dropped.stop() } }
     Process {
         id: ongoing
-        command: [Settings.bin + "/arcade-install", "--active"]
+        command: [Settings.bin + "/otium-install", "--active"]
         stdout: SplitParser { onRead: line => JSON.parse(line).forEach(a => root.watch(a)) }
     }
     Instantiator {
@@ -175,7 +175,7 @@ Singleton {
             id: job
             required property var modelData
             property bool seen
-            Component.onCompleted: { seen = !!root.jobs[modelData].seen; command = [Settings.bin + "/arcade-install", ...(seen ? ["--watch"] : []), modelData]; running = true }
+            Component.onCompleted: { seen = !!root.jobs[modelData].seen; command = [Settings.bin + "/otium-install", ...(seen ? ["--watch"] : []), modelData]; running = true }
             stdout: SplitParser {
                 onRead: line => {
                     const now = JSON.parse(line)

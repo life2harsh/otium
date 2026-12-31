@@ -1,13 +1,13 @@
 [Unit]
-Description=Arcade: F7 game mode
+Description=Otium: F7 game mode
 PartOf=graphical-session.target
 After=graphical-session.target
 StartLimitIntervalSec=60
 StartLimitBurst=5
 
 [Service]
-ExecStart=%h/arcade/bin/arcade-mode
-ExecStopPost=%h/arcade/bin/arcade-mode --restore
+ExecStart=%h/otium/bin/otium-mode
+ExecStopPost=%h/otium/bin/otium-mode --restore
 Restart=always
 RestartSec=1
 

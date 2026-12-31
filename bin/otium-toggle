@@ -1,0 +1,4 @@
+#!/bin/sh
+s=${OTIUM_RUN_DIR:-$XDG_RUNTIME_DIR}/otium.sock
+echo toggle | socat -u - "UNIX-CONNECT:$s" 2>/dev/null && exit
+systemctl --user restart otium && sleep 1 && echo toggle | socat -u - "UNIX-CONNECT:$s"

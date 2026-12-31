@@ -55,7 +55,7 @@ Singleton {
     Process {
         id: finder
         running: Settings.live
-        command: ["sh", "-c", 'nice "$1"/arcade-sync; nice python3 -I "$2"/art.py; nice "$1"/arcade-owned >/dev/null', "sh", Settings.bin, Quickshell.shellDir]
+        command: ["sh", "-c", 'nice "$1"/otium-sync; nice python3 -I "$2"/art.py; nice "$1"/otium-owned >/dev/null', "sh", Settings.bin, Quickshell.shellDir]
         onExited: { root.refresh(); Store.refresh() }
     }
     Connections {

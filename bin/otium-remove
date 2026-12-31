@@ -46,20 +46,20 @@ def steam_size(app):
 
 args = [a for a in sys.argv[1:] if a != "--check"]
 if len(args) != 1:
-    sys.exit("usage: arcade-remove [--check] <game id>")
+    sys.exit("usage: otium-remove [--check] <game id>")
 gid = args[0]
 path = DATA / "games.d" / f"{Path(gid).name}.json"
 game = read(path, None)
 if not game or game.get("id") != gid:
     refuse("not in your library")
-if taken(f"arcade-{gid}.lock"):
+if taken(f"otium-{gid}.lock"):
     refuse("it's running")
 steam = game["source"] == "steam"
 if steam:
     size = steam_size(int(game["appid"]))
 else:
     folder = owned_folder(gid) or refuse("its folder wasn't made by the game setup")
-    if taken("arcade-setup.lock"):
+    if taken("otium-setup.lock"):
         refuse("a game is being set up")
     size = int(subprocess.run(["du", "-sB1", folder], capture_output=True, text=True).stdout.split()[0])
 if "--check" in sys.argv:

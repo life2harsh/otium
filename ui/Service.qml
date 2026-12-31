@@ -43,7 +43,7 @@ Singleton {
     }
     Socket {
         id: socket
-        path: Quickshell.env("ARCADE_SOCK") ?? ""
+        path: Quickshell.env("OTIUM_SOCK") ?? ""
         connected: path !== ""
         onConnectedChanged: if (connected) root.send("screen")
         parser: SplitParser { onRead: line => root.hear(JSON.parse(line)) }
@@ -53,5 +53,5 @@ Singleton {
         return JSON.stringify({ on: up, name: shown?.name ?? "", hero: look.hero, logo: look.logo, tint: look.tint })
     }
     onNoteChanged: if (!Settings.preview) lockNote.setText(note)
-    FileView { id: lockNote; path: Quickshell.env("XDG_RUNTIME_DIR") + "/arcade-lock.json"; preload: false; printErrors: false }
+    FileView { id: lockNote; path: Quickshell.env("XDG_RUNTIME_DIR") + "/otium-lock.json"; preload: false; printErrors: false }
 }

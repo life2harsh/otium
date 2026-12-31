@@ -1,4 +1,0 @@
-#!/bin/sh
-s=${ARCADE_RUN_DIR:-$XDG_RUNTIME_DIR}/arcade.sock
-echo toggle | socat -u - "UNIX-CONNECT:$s" 2>/dev/null && exit
-systemctl --user restart arcade && sleep 1 && echo toggle | socat -u - "UNIX-CONNECT:$s"

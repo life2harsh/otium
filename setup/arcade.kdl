@@ -1,3 +1,0 @@
-binds {
-    F7 allow-inhibiting=false repeat=false hotkey-overlay-title="Game Mode" { spawn "ROOT/bin/arcade-toggle"; }
-}

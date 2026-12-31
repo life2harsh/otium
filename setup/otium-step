@@ -3,11 +3,11 @@ import glob, json, os, re, shlex, shutil, signal, subprocess, sys, tempfile, tim
 from pathlib import Path
 
 sys.path[:0] = [str(Path(__file__).resolve().parent.parent / d) for d in ("bin", "store")]
-from arcade_fps import frames, hud
+from otium_fps import frames, hud
 from steamdata import MACHINE, downloads, steam_root
 
 HOME = Path.home()
-GAMES, DATA, ROOT = HOME / "Games", HOME / ".local/share/arcade", Path(__file__).resolve().parent.parent
+GAMES, DATA, ROOT = HOME / "Games", HOME / ".local/share/otium", Path(__file__).resolve().parent.parent
 ENV = re.compile(r"(PROTON_\w+|DXVK_\w+|WINEDLLOVERRIDES|GAMEID)=[^\n]*")
 TRIES = 6
 
@@ -19,7 +19,7 @@ def proton():
                     f"{steam_root()}/compatibilitytools.d/*/proton", f"{steam_root()}/steamapps/common/Proton*/proton"):
         if found := glob.glob(pattern):
             return os.path.dirname(max(found, key=os.path.getmtime))
-    sys.exit("no Proton found: install GE-Proton in Steam, or set proton in ~/.config/arcade/machine.json")
+    sys.exit("no Proton found: install GE-Proton in Steam, or set proton in ~/.config/otium/machine.json")
 
 
 def own(gid):
@@ -27,7 +27,7 @@ def own(gid):
         sys.exit("id must be lowercase letters, digits and dashes")
     d = GAMES / gid
     if d.exists() and not (DATA / f"owned/{gid}").exists():
-        sys.exit(f"{d} was not made by arcade, leaving it alone")
+        sys.exit(f"{d} was not made by otium, leaving it alone")
     return d
 
 
@@ -82,30 +82,30 @@ def config(gid, exe, *env):
     run = ["umu-run", f"./{p.name}"] if p.suffix.lower() == ".exe" else [f"./{p.name}"]
     out = next(iter(json.loads(niri("-j", "outputs") or "{}").values()), {}).get("logical") or dict(width=1920, height=1080)
     w, h = str(out["width"]), str(out["height"])
-    box = ["gamescope", "-f", "-W", w, "-H", h, "-w", w, "-h", h, "--force-grab-cursor", "--", str(ROOT / "bin/arcade-sandbox"),
+    box = ["gamescope", "-f", "-W", w, "-H", h, "-w", w, "-h", h, "--force-grab-cursor", "--", str(ROOT / "bin/otium-sandbox"),
            str(d), str(GAMES / "umu" / gid), "--", "env", "-C", str(p.parent), *run]
     exports = [f"PROTONPATH={proton()}", "GAMEID=umu-default", "STORE=none", *env]
     f = DATA / f"launchers/{gid}"
     f.parent.mkdir(exist_ok=True)
     f.write_text("#!/bin/sh\nexport " + " ".join(map(shlex.quote, exports)) + "\n" + shlex.join(box) + "\n"
-                 f'[ -n "$ARCADE_TRY" ] || systemd-run --user --collect -q {shlex.quote(str(ROOT / "bin/arcade-setup"))} --feel {gid}\n')
+                 f'[ -n "$OTIUM_TRY" ] || systemd-run --user --collect -q {shlex.quote(str(ROOT / "bin/otium-setup"))} --feel {gid}\n')
     f.chmod(0o755)
     print(f.read_text())
 
 
 def attempt(gid):
     own(gid)
-    if Path(os.environ["XDG_RUNTIME_DIR"], "arcade.json").exists() or any(re.match(r"gamescope|steam_app_|.*\.exe$", w["app_id"] or "") for w in windows()):
+    if Path(os.environ["XDG_RUNTIME_DIR"], "otium.json").exists() or any(re.match(r"gamescope|steam_app_|.*\.exe$", w["app_id"] or "") for w in windows()):
         sys.exit("BUSY: the user is gaming. Stop here and say so.")
     n = DATA / f"owned/{gid}"
     used = int(n.read_text() or 0) + 1
     if used > TRIES:
         sys.exit(f"LIMIT: {TRIES} attempts used. Run finish with status failed.")
     n.write_text(str(used))
-    runs, logs = Path(os.environ["ARCADE_RUN"]), DATA / "mangohud"
+    runs, logs = Path(os.environ["OTIUM_RUN"]), DATA / "mangohud"
     logs.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=logs) as folder, open(runs / f"{gid}-{used}.log", "w+") as log:
-        env = os.environ | dict(ARCADE_TRY="1") | hud(folder)
+        env = os.environ | dict(OTIUM_TRY="1") | hud(folder)
         p = subprocess.Popen([DATA / f"launchers/{gid}"], env=env, stdout=log, stderr=log, start_new_session=True)
         shot, win, end = None, None, time.time() + 80
         while time.time() < end and p.poll() is None:
@@ -146,18 +146,18 @@ def finish(gid, status, name, note, rate=None):
     if status == "ready":
         (DATA / "firstplay").mkdir(exist_ok=True)
         (DATA / f"firstplay/{gid}").touch()
-        (ROOT / "bin/arcade-sync").exists() and subprocess.run([ROOT / "bin/arcade-sync"], timeout=100)
+        (ROOT / "bin/otium-sync").exists() and subprocess.run([ROOT / "bin/otium-sync"], timeout=100)
 
 
 def write(gid, rel, text):
     p = inside(own(gid), rel)
-    if p.is_file() and not (b := p.with_name(p.name + ".arcade-bak")).exists():
+    if p.is_file() and not (b := p.with_name(p.name + ".otium-bak")).exists():
         shutil.copy2(p, b)
     p.write_text(text)
 
 
 def ask(question):
-    out = subprocess.run(["notify-send", "-a", "Arcade", "-u", "critical", "-A", "yes=Yes", "-A", "no=No", "Game setup needs you",
+    out = subprocess.run(["notify-send", "-a", "Otium", "-u", "critical", "-A", "yes=Yes", "-A", "no=No", "Game setup needs you",
                           question], capture_output=True, text=True, timeout=1800).stdout
     print(out.strip() or "no answer, treat as no")
 

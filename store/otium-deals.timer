@@ -1,5 +1,5 @@
 [Unit]
-Description=Arcade: daily deals refresh
+Description=Otium: daily deals refresh
 
 [Timer]
 OnCalendar=daily

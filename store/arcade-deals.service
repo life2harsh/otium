@@ -1,9 +1,0 @@
-[Unit]
-Description=Arcade: refresh owned games and deals
-
-[Service]
-Type=oneshot
-ExecStart=%h/arcade/bin/arcade-owned
-ExecStart=%h/arcade/bin/arcade-deals
-Nice=15
-IOSchedulingClass=idle

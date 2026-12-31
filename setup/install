@@ -6,21 +6,21 @@ units=$conf/systemd/user
 mkdir -p "$units" "$conf/niri/cfg"
 for f in "$root"/setup/*.service "$root"/store/*.service "$root"/store/*.timer; do
   rm -f "$units/${f##*/}"
-  sed "s#%h/arcade/#$root/#" "$f" > "$units/${f##*/}"
+  sed "s#%h/otium/#$root/#" "$f" > "$units/${f##*/}"
 done
-[ -e "$conf/niri/cfg/arcade.kdl" ] || sed "s#ROOT#$root#" "$root/setup/arcade.kdl" > "$conf/niri/cfg/arcade.kdl"
-rm -f "$units/arcade-watch.path"
-"$root/bin/arcade-watch" --unit > "$units/arcade-watch.path"
-[ -e "$HOME/.local/share/arcade/seen.txt" ] || "$root/bin/arcade-watch" --init
+[ -e "$conf/niri/cfg/otium.kdl" ] || sed "s#ROOT#$root#" "$root/setup/otium.kdl" > "$conf/niri/cfg/otium.kdl"
+rm -f "$units/otium-watch.path"
+"$root/bin/otium-watch" --unit > "$units/otium-watch.path"
+[ -e "$HOME/.local/share/otium/seen.txt" ] || "$root/bin/otium-watch" --init
 systemctl --user daemon-reload
 for need in qs jq socat gdbus; do command -v $need > /dev/null || echo "missing: $need"; done
 cat <<END
 Add these lines at the end of $conf/niri/config.kdl, if they aren't there yet:
 
-    include "./cfg/arcade.kdl"
-    include optional=true "$XDG_RUNTIME_DIR/arcade.kdl"
+    include "./cfg/otium.kdl"
+    include optional=true "$XDG_RUNTIME_DIR/otium.kdl"
 
 Then run:
 
-    niri validate && systemctl --user enable --now arcade arcade-watch.path
+    niri validate && systemctl --user enable --now otium otium-watch.path
 END

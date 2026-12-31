@@ -2,9 +2,9 @@ import functools, json, os, re, struct, subprocess, time, zlib
 from pathlib import Path
 
 H = Path.home()
-DATA = Path(os.environ.get("ARCADE_DATA", H / ".local/share/arcade"))
-CONF = Path(os.environ.get("ARCADE_CONF", H / ".config/arcade"))
-CACHE = H / ".cache/arcade-store"
+DATA = Path(os.environ.get("OTIUM_DATA", H / ".local/share/otium"))
+CONF = Path(os.environ.get("OTIUM_CONF", H / ".config/otium"))
+CACHE = H / ".cache/otium-store"
 API = "https://api.steampowered.com/"
 STORE = "https://store.steampowered.com/"
 HEAVY = [(r"RTX|RX\s?[5-9]\d{3}|\bArc\b|GTX\s?(9[6-9]0|10[6-8]0|16\d0)|RX\s?[45][6-9]0|R9", 3),
@@ -90,7 +90,7 @@ def fetch(url, hours=20, pause=1.5, **params):
     path = CACHE / (re.sub(r"\W+", "_", url)[-60:] + f"_{zlib.crc32(url.encode()):x}.json")
     if path.exists() and time.time() - path.stat().st_mtime < hours * 3600:
         return read(path, None)
-    request = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 arcade-store"})
+    request = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 otium-store"})
     with urllib.request.urlopen(request, timeout=30) as reply:
         data = json.load(reply)
     write(path, data)

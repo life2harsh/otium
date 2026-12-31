@@ -7,10 +7,10 @@ sys.path.insert(0, str(ROOT / "store"))
 from steamdata import CONF, START_LIMIT, libraries, steam_command, steam_root
 
 UI = ROOT / "ui"
-RUN = Path(os.environ.get("ARCADE_RUN_DIR", os.environ["XDG_RUNTIME_DIR"]))
-STATE, RULES, SOCK, LOG = RUN / "arcade.json", RUN / "arcade.kdl", RUN / "arcade.sock", RUN / "arcade.log"
-GAME_STATE = RUN / "arcade-game.json"
-GAMES, LOCK = HOME / ".local/share/arcade/games.d", Path(os.environ["XDG_RUNTIME_DIR"]) / "nothing-lock.lock"
+RUN = Path(os.environ.get("OTIUM_RUN_DIR", os.environ["XDG_RUNTIME_DIR"]))
+STATE, RULES, SOCK, LOG = RUN / "otium.json", RUN / "otium.kdl", RUN / "otium.sock", RUN / "otium.log"
+GAME_STATE = RUN / "otium-game.json"
+GAMES, LOCK = HOME / ".local/share/otium/games.d", Path(os.environ["XDG_RUNTIME_DIR"]) / "nothing-lock.lock"
 NIRI = Path(os.environ.get("NIRI_CONFIG") or Path(os.environ.get("XDG_CONFIG_HOME") or HOME / ".config") / "niri/config.kdl")
 BIND = re.compile(r"^\s*((?:(?:Mod|Super|Win|Ctrl|Control|Alt|Shift)\+)+\S+)([^{]*\{[^}]*)", re.M | re.I)
 KEEP = re.compile(r"XF86|Escape|Delete|Space\b|Print|Shift\+[S2P]$|Mod\+ALT\+L|Mod\+Q", re.I)
@@ -26,12 +26,12 @@ gestures {
     hot-corners { off; }
 }
 window-rule {
-    open-on-workspace "arcade-back"
+    open-on-workspace "otium-back"
     open-focused false
 }
 window-rule {
     match app-id=r#"^(steam_app_\\d+|gamescope|.*\\.exe)$"#
-    open-on-workspace "arcade"
+    open-on-workspace "otium"
     open-focused true
     open-fullscreen true
     geometry-corner-radius 0
@@ -97,11 +97,11 @@ def config(path, seen):
 def rules(back):
     found = {}
     for key, body in BIND.findall(config(NIRI, set())):
-        if not KEEP.search(key) and not re.search("arcade-toggle|lock", body, re.I):
+        if not KEEP.search(key) and not re.search("otium-toggle|lock", body, re.I):
             same = key.lower().replace("control+", "ctrl+").replace("win+", "super+")
             found[frozenset(same.split("+"))] = f'    {key} {{ spawn "true"; }}\n'
-    base = MODE.replace('"arcade-back"', json.dumps(back, ensure_ascii=False))
-    trial = RUN / "arcade-trial.kdl"
+    base = MODE.replace('"otium-back"', json.dumps(back, ensure_ascii=False))
+    trial = RUN / "otium-trial.kdl"
     trial.write_text(base + "binds {\n" + "".join(found.values()) + "}\n")
     if subprocess.run(["niri", "validate", "-c", trial], capture_output=True).returncode:
         note("niri rejected the shortcut rules, shortcuts stay on")
@@ -124,7 +124,7 @@ def held():
 def started_by_us(pid):
     while pid > 1:
         try:
-            if "arcade-game-" in Path(f"/proc/{pid}/cgroup").read_text() or Path(f"/proc/{pid}/comm").read_text() == "steam\n":
+            if "otium-game-" in Path(f"/proc/{pid}/cgroup").read_text() or Path(f"/proc/{pid}/comm").read_text() == "steam\n":
                 return True
             pid = int(Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[1])
         except OSError:
@@ -149,14 +149,14 @@ def note(*words):
 def leave():
     state = json.loads(STATE.read_text())
     RULES.unlink(missing_ok=True)
-    room, back = named("arcade"), named(state.get("back", "arcade-back"))
+    room, back = named("otium"), named(state.get("back", "otium-back"))
     for w in windows():
         if back and w["id"] in state["borrowed"]:
             act("MoveWindowToWorkspace", window_id=w["id"], reference={"Id": back["id"]}, focus=False)
     if not room or room["is_focused"]:
         focus(back)
     act("LoadConfigFile")
-    if back and back["name"] == "arcade-back":
+    if back and back["name"] == "otium-back":
         act("UnsetWorkspaceName", reference={"Id": back["id"]})
     if room and not any(w["workspace_id"] == room["id"] for w in windows()):
         act("UnsetWorkspaceName", reference={"Id": room["id"]})
@@ -270,7 +270,7 @@ class Mode:
     def enter(self):
         ws = spaces()
         here = next(w for w in ws if w["is_focused"])
-        room = next((w for w in ws if w["name"] == "arcade"), None)
+        room = next((w for w in ws if w["name"] == "otium"), None)
         self.output, self.on, self.borrowed, self.old, self.friends = here["output"], True, [], set(), friends()
         wins = windows()
         self.old = {w["id"] for w in wins if not room or w["workspace_id"] != room["id"]}
@@ -279,10 +279,10 @@ class Mode:
             focus(room)
         else:
             self.show(True)
-        if here["name"] == "arcade":
+        if here["name"] == "otium":
             here = next(w for w in ws if w["id"] != here["id"])
-        left = next((w for w in ws if w["name"] == "arcade-back"), None)
-        self.back = here["name"] or "arcade-back"
+        left = next((w for w in ws if w["name"] == "otium-back"), None)
+        self.back = here["name"] or "otium-back"
         STATE.write_text(json.dumps(dict(back=self.back, borrowed=[], dnd=run("noctalia", "msg", "notification-dnd-status"))))
         quiet_dnd("on")
         hook("enter")
@@ -297,11 +297,11 @@ class Mode:
             if not room:
                 act("FocusWorkspace", reference={"Index": 255})
                 room = next(w for w in spaces() if w["is_focused"])
-            act("SetWorkspaceName", name="arcade", workspace={"Id": room["id"]})
+            act("SetWorkspaceName", name="otium", workspace={"Id": room["id"]})
         rules(self.back)
         act("LoadConfigFile")
         act("CloseOverview")
-        focus(named("arcade"))
+        focus(named("otium"))
         self.stream = socket.socket(socket.AF_UNIX)
         self.stream.connect(os.environ["NIRI_SOCKET"])
         self.stream.sendall(b'"EventStream"\n')
@@ -332,7 +332,7 @@ class Mode:
         if self.game or not path.exists():
             return
         self.game = dict(id=path.stem, name=json.loads(path.read_text())["name"], since=time.time(), seen=False)
-        self.spawn(f"--unit=arcade-game-{path.stem}", "-p", "KillMode=process", str(ROOT / "bin/arcade-launch"), path.stem)
+        self.spawn(f"--unit=otium-game-{path.stem}", "-p", "KillMode=process", str(ROOT / "bin/otium-launch"), path.stem)
         self.report("starting")
         self.show(True)
 
@@ -388,7 +388,7 @@ class Mode:
 
     def arrange(self):
         all_ws = {w["id"]: w for w in spaces()}
-        room = next((w for w in all_ws.values() if w["name"] == "arcade"), None)
+        room = next((w for w in all_ws.values() if w["name"] == "otium"), None)
         if not room:
             return
         if self.want > time.time() and not self.wins.keys() & set(self.borrowed):
@@ -402,7 +402,7 @@ class Mode:
             if mine:
                 guests.append(w)
             if mine and w["workspace_id"] != room["id"] or not mine and w["workspace_id"] == room["id"]:
-                note("move", w["app_id"], repr(w["title"]), "to", "arcade" if mine else "work")
+                note("move", w["app_id"], repr(w["title"]), "to", "otium" if mine else "work")
                 target = {"Id": room["id"]} if mine else {"Name": self.back}
                 act("MoveWindowToWorkspace", window_id=w["id"], reference=target, focus=False)
         focused = next((w for w in all_ws.values() if w["is_focused"]), None)
@@ -469,7 +469,7 @@ class Mode:
         if not self.game or self.on and self.wins or time.time() - self.game["since"] < 3:
             return
         seen, late = self.game["seen"], time.time() - self.game["since"] > START_LIMIT
-        if run("systemctl", "--user", "is-active", f"arcade-game-{self.game['id']}") not in ("active", "activating"):
+        if run("systemctl", "--user", "is-active", f"otium-game-{self.game['id']}") not in ("active", "activating"):
             if seen and time.time() - seen > 5:
                 self.report("exited")
             else:
@@ -478,7 +478,7 @@ class Mode:
             self.report("failed", f"no window after {START_LIMIT // 60} minutes")
 
     def loop(self):
-        env = os.environ | dict(ARCADE_SOCK=str(SOCK), QT_QPA_PLATFORM="wayland",
+        env = os.environ | dict(OTIUM_SOCK=str(SOCK), QT_QPA_PLATFORM="wayland",
                                 MALLOC_CONF="narenas:2,dirty_decay_ms:500,muzzy_decay_ms:0")
         self.qs = subprocess.Popen(["qs", "-p", str(UI)], env=env)
         while True:

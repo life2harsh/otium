@@ -13,7 +13,7 @@ Singleton {
     function browse() { find.running = true }
     function run(verb, path) {
         if (work.running) return
-        work.command = [Settings.bin + "/arcade-shots", verb, path]
+        work.command = [Settings.bin + "/otium-shots", verb, path]
         work.running = true
     }
     function done(verb, path, code) {
@@ -28,7 +28,7 @@ Singleton {
     Process { id: work; onExited: code => root.done(command[1], command[2], code) }
     Process {
         id: list
-        command: [Settings.bin + "/arcade-shots", "list"]
+        command: [Settings.bin + "/otium-shots", "list"]
         stdout: StdioCollector { onStreamFinished: root.all = JSON.parse(text || "[]").map(s => Object.assign(s, { id: "steam-" + s.app, name: Store.plain(s.name), appid: s.app.length < 11 ? Number(s.app) : undefined, group: Store.plain(s.name) })) }
     }
     Process {

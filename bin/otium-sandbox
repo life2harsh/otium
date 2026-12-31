@@ -2,12 +2,12 @@
 set -euo pipefail
 net=(--unshare-net)
 [ "${1-}" = --net ] && { net=(); shift; }
-[ $# -ge 4 ] && [ "$3" = -- ] || { echo "usage: arcade-sandbox [--net] <game dir> <prefix> -- <command...>" >&2; exit 2; }
+[ $# -ge 4 ] && [ "$3" = -- ] || { echo "usage: otium-sandbox [--net] <game dir> <prefix> -- <command...>" >&2; exit 2; }
 game=$(realpath -- "$1") prefix=$(realpath -m -- "$2"); shift 3
 for d in "$game" "$prefix"; do
   case "$d" in "$HOME"/Games/?*/?*|"$HOME"/Games/?*) ;; *) echo "refusing $d: must be inside ~/Games" >&2; exit 2;; esac
 done
-hud=$HOME/.local/share/arcade/mangohud
+hud=$HOME/.local/share/otium/mangohud
 umu=$HOME/.local/share/umu run=$XDG_RUNTIME_DIR
 mkdir -p "$prefix" "$hud" "$umu"
 args=(--unshare-user --unshare-pid --unshare-uts "${net[@]}" --die-with-parent --new-session

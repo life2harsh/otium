@@ -1,0 +1,9 @@
+[Unit]
+Description=Otium: refresh owned games and deals
+
+[Service]
+Type=oneshot
+ExecStart=%h/otium/bin/otium-owned
+ExecStart=%h/otium/bin/otium-deals
+Nice=15
+IOSchedulingClass=idle
