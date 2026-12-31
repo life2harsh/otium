@@ -6,6 +6,11 @@ Game mode for Linux. Press F7 to open it, F7 again to go back to work.
 
 [Demo video](docs/demo.mp4)
 
+
+https://github.com/user-attachments/assets/87cb91b2-b212-45fc-b947-246008981bec
+
+
+
 | Library | Deals |
 |---|---|
 | ![Library](docs/library.webp) | ![Deals](docs/deals.webp) |
