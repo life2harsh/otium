@@ -38,7 +38,7 @@ Game art belongs to its publishers. It is downloaded to your computer and is not
 Quickshell, Qt Multimedia, `jq`, `python3`. Pillow is optional: without it, colours come from the name and logos aren't trimmed.
 
 ## Connecting it
-It connects to the socket in `$OTIUM_SOCK`; the messages are described in `../README.md`. `Service.qml` is the only file that reads them.
+It connects to the socket in `$OTIUM_SOCK`; the messages are described in `../docs/DEVELOPMENT.md`. `Service.qml` is the only file that reads them.
 
 `OTIUM_PREVIEW=1 qs -p .` opens it in a normal window with no service. `OTIUM_DATA` and `OTIUM_CONF` point it at other folders.
 
