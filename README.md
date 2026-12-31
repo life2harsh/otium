@@ -4,12 +4,24 @@ Otium, game mode for Linux.
 
 Press F7 and a full-screen game interface covers the desktop. Press it again and your work is where you left it, still running.
 
+[![Home screen with Hollow Knight selected](docs/home.webp)](docs/demo.mp4)
+
+[Watch the one-minute demo](docs/demo.mp4), with sound.
+
 Say it "oh-tee-um". It is Latin for leisure, time away from work.
+
+| Library | Deals |
+|---|---|
+| ![Library, games not installed yet](docs/library.webp) | ![Deals within a budget](docs/deals.webp) |
+
+![Lock screen showing the current game](docs/lock.webp)
+
+The lock screen above is the author's own locker, which reads the current game's artwork from Otium. It is not part of this repository.
 
 ## What is supported
 - **Works:** [niri](https://github.com/YaLTeR/niri) 26.04 or newer with Quickshell, on any distro with systemd user services.
 - **Not yet:** other desktops and window managers, more than one monitor, distros without `/usr` (NixOS, Guix), kernel anti-cheat games.
-- **Tested on:** one laptop with CachyOS, Intel Iris Xe and one 1080p screen. Flatpak and Snap Steam, and other graphics cards, are handled in the code but have not been tried on real machines.
+- **Tested on:** CachyOS only, on one laptop with Intel Iris Xe and one 1080p screen. Flatpak and Snap Steam, and other graphics cards, are handled in the code but have not been tried on real machines.
 
 ## What it needs
 | For | Packages |
